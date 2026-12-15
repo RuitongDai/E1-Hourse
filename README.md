@@ -1,10 +1,10 @@
 # E1-Hourse · E1 Quadruped
 
-本项目用 Isaac Lab 和 RSL-RL PPO 训练 26 关节 E1 四足机器人的速度跟踪策略。Flat 和 Rough 都使用 `E1_Quadruped_payload.xml`，带负载随机化和负载课程。保留原任务 ID，方便沿用已有命令和模型。
+本项目用 Isaac Lab 和 RSL-RL PPO 训练 26 关节 E1 四足机器人的速度跟踪策略。Flat 和 Rough 共用空载模型 `E1_Quadruped.xml`。Flat 对齐原项目 `e1_quadruped_flat/2026-12-09_14-38-04` 的实际训练配置。初始高度为 0.676 m，保留基座以外的机体质量随机化，关闭额外负载和负载课程。
 
 | 地形 | 任务 ID | 训练目录 | 默认迭代次数 |
 | --- | --- | --- | --- |
-| 平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_flat/` | 12000 |
+| 平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_flat/` | 10000 |
 | 复杂地形 | `RobotLab-Isaac-Velocity-Rough-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_rough/` | 20000 |
 
 ## 1. 环境配置
@@ -42,7 +42,7 @@ uv run --locked --extra importers pytest -q
 uv run --locked --extra importers isaaclab train \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --num_envs 4096 --max_iterations 12000 \
+  --num_envs 4096 --max_iterations 10000 \
   --viz none physics=newton_mjwarp
 ```
 
@@ -73,18 +73,18 @@ uv run --locked --extra importers isaaclab train \
 
 **从原项目指定的平地模型续训**
 
-历史日志仍在原项目。首次迁移后可直接使用已有模型的绝对路径。以下示例选用本机已有的 `model_10000.pt`，可替换为其他同一任务的模型。
+历史日志仍在原项目。以下示例使用 12 月 9 日空载训练的 `model_9999.pt`，也可指定其他空载平地模型的绝对路径。
 
 ```bash
 uv run --locked --extra importers isaaclab train \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --checkpoint /home/dai/dog/robot_lab/logs/rsl_rl/e1_quadruped_flat/2026-12-15_14-10-21/model_10000.pt \
+  --checkpoint /home/dai/dog/robot_lab/logs/rsl_rl/e1_quadruped_flat/2026-12-09_14-38-04/model_9999.pt \
   --num_envs 4096 --max_iterations 2000 \
   --viz none physics=newton_mjwarp
 ```
 
-续训默认加载网络、优化器和迭代计数，`--max_iterations` 表示本次追加的轮数。结果写入新的时间戳目录。仿真状态和负载课程统计不会从 PPO checkpoint 恢复。初始负载范围为 0.1～10 kg，达到升级条件后上限每次增加 10 kg，最高 80 kg。
+续训默认加载网络、优化器和迭代计数，`--max_iterations` 表示本次追加的轮数。结果写入新的时间戳目录。若要从头复现空载训练，请使用第 2 节的命令。`latest` 按任务 ID 查找，无法区分同一任务下的空载与负载模型。
 
 续训 Rough 时，把任务换成 `RobotLab-Isaac-Velocity-Rough-E1-Quadruped`，使用 `latest` 或指定 Rough 模型。两种地形的 Critic 观测有差异，请使用对应地形的 checkpoint。
 
@@ -116,7 +116,7 @@ uv run --locked --extra importers isaaclab play \
 uv run --locked --extra importers isaaclab play \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --checkpoint /home/dai/dog/robot_lab/logs/rsl_rl/e1_quadruped_flat/2026-12-15_14-10-21/model_10000.pt \
+  --checkpoint /home/dai/dog/robot_lab/logs/rsl_rl/e1_quadruped_flat/2026-12-09_14-38-04/model_9999.pt \
   --num_envs 1 --viz newton_gl physics=newton_mjwarp \
   env.commands.base_velocity.heading_command=False \
   env.commands.base_velocity.rel_standing_envs=0.0 \
@@ -131,6 +131,5 @@ uv run --locked --extra importers isaaclab play \
 
 - [机器人和关节配置](source/e1_hourse/assets/e1_quadruped.py) 定义模型路径、关节顺序、PD 参数和动作缩放。
 - [基础环境](source/e1_hourse/tasks/locomotion/velocity_env_cfg.py) 定义观测、动作、事件、奖励和仿真步长。
-- [Rough 配置](source/e1_hourse/tasks/locomotion/rough_env_cfg.py) 定义四足任务的奖励权重、随机化和负载课程参数。[Flat 配置](source/e1_hourse/tasks/locomotion/flat_env_cfg.py) 继承该配置并切换到平地。
-- [负载课程](source/e1_hourse/tasks/locomotion/mdp/payload_curriculum.py) 统计不同负载下的速度跟踪表现并调整负载上限。
+- [Rough 配置](source/e1_hourse/tasks/locomotion/rough_env_cfg.py) 定义四足任务的奖励权重和随机化参数。[Flat 配置](source/e1_hourse/tasks/locomotion/flat_env_cfg.py) 继承该配置并切换到平地。
 - [PPO 配置](source/e1_hourse/tasks/locomotion/agents/rsl_rl_ppo_cfg.py) 定义网络结构、学习率、迭代次数和保存频率。

@@ -2,13 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from isaaclab.utils import configclass, replace
-from isaaclab.managers import CurriculumTermCfg as CurrTerm
-from isaaclab.managers import RewardTermCfg as RewTerm
-from isaaclab.managers import SceneEntityCfg
-
-from .mdp.payload_rewards import feet_lateral_range_l2
-from .mdp.payload_rewards import base_pitch_l2
-from .mdp.payload_curriculum import PayloadCurriculum
 
 from .velocity_env_cfg import LocomotionVelocityRoughEnvCfg
 
@@ -76,26 +69,9 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "yaw": (0.0, 0.0),
             },
         }
-        # Payload mass randomization
-        self.events.randomize_rigid_body_mass_base.params[
-            "asset_cfg"
-        ].body_names = ["payload_link"]
-        self.events.randomize_rigid_body_mass_base.params[
-            "mass_distribution_params"
-        ] = (0.1 / 60.0, 10.0 / 60.0)
-        self.events.randomize_rigid_body_mass_base.params[
-            "operation"
-        ] = "scale"
-        self.events.randomize_rigid_body_mass_base.params[
-            "recompute_inertia"
-        ] = True
-        self.events.randomize_rigid_body_mass_base.mode = "reset"
-
-        # self.events.randomize_rigid_body_mass_base.params["asset_cfg"].body_names = [self.base_link_name]
-        self.events.randomize_rigid_body_mass_others.params[
-            "asset_cfg"
-        ].body_names = [
-            r"^(?!(quadruped_base|payload_link)$).*"
+        self.events.randomize_rigid_body_mass_base = None
+        self.events.randomize_rigid_body_mass_others.params["asset_cfg"].body_names = [
+            rf"^(?!{self.base_link_name}$).*"
         ]
         self.events.randomize_com_positions = None
         # self.events.randomize_com_positions.params["asset_cfg"].body_names = [self.base_link_name]
@@ -110,14 +86,10 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # Root penalties
         self.rewards.lin_vel_z_l2.weight = -2.0
-        self.rewards.ang_vel_xy_l2.weight = -0.1
+        self.rewards.ang_vel_xy_l2.weight = -0.05
         self.rewards.flat_orientation_l2.weight = -2.0
-        self.rewards.base_pitch_l2 = RewTerm(
-            func=base_pitch_l2,
-            weight=-3.0,
-        )
-        self.rewards.base_height_l2.weight = -20.0
-        self.rewards.base_height_l2.params["target_height"] = 0.658
+        self.rewards.base_height_l2.weight = 0
+        self.rewards.base_height_l2.params["target_height"] = 0.676
         self.rewards.base_height_l2.params["asset_cfg"].body_names = [self.base_link_name]
         self.rewards.body_lin_acc_l2.weight = 0
         self.rewards.body_lin_acc_l2.params["asset_cfg"].body_names = [self.base_link_name]
@@ -196,24 +168,6 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.feet_support.params[
             "sensor_cfg"
         ].body_names = [self.foot_link_name]
-        self.rewards.feet_lateral_range_l2 = RewTerm(
-            func=feet_lateral_range_l2,
-            weight=-20.0,
-            params={
-                "asset_cfg": SceneEntityCfg(
-                    "robot",
-                    body_names=[
-                        "front_right_ankle_roll_link",
-                        "front_left_ankle_roll_link",
-                        "rear_left_ankle_roll_link",
-                        "rear_right_ankle_roll_link",
-                    ],
-                    preserve_order=True,
-                ),
-                "min_width": 0.20,
-                "max_width": 0.45,
-            },
-        )
 
         # If the weight of rewards is 0, set rewards to None
         if self.__class__.__name__ == "E1QuadrupedRoughEnvCfg":
@@ -239,23 +193,6 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         # self.curriculum.command_levels_ang_vel.params["range_multiplier"] = (0.2, 1.0)
         self.curriculum.command_levels_lin_vel = None
         self.curriculum.command_levels_ang_vel = None
-        self.curriculum.payload_levels = CurrTerm(
-            func=PayloadCurriculum,
-            params={
-                "nominal_mass": 60.0,
-                "min_payload": 0.1,
-                "initial_max_payload": 10.0,
-                "target_max_payload": 80.0,
-                "payload_increment": 10.0,
-
-                "tracking_threshold": 0.75,
-                "success_threshold": 0.9,
-
-                "min_episodes": 64,
-                "check_interval": 10000,
-                "required_passes": 2,
-            },
-        )
 
         # ------------------------------Commands------------------------------
         self.commands.base_velocity.ranges.lin_vel_x = (-1.0, 1.0)

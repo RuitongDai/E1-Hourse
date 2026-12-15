@@ -8,14 +8,14 @@ import pytest
 def test_quadruped(terrain):
     from isaaclab_tasks.utils import resolve_task_config
 
-    from e1_hourse.tasks.locomotion.mdp.payload_curriculum import PayloadCurriculum
+    from e1_hourse.tasks.locomotion import mdp
 
     task = f"RobotLab-Isaac-Velocity-{terrain}-E1-Quadruped"
     env, agent = resolve_task_config(task, "rsl_rl_cfg_entry_point", overrides=[])
     env.validate()
     assert agent.experiment_name == f"e1_quadruped_{terrain.lower()}"
     assert agent.algorithm.class_name == "PPO"
-    assert agent.max_iterations == (12000 if terrain == "Flat" else 20000)
+    assert agent.max_iterations == (10000 if terrain == "Flat" else 20000)
     assert env.scene.terrain.terrain_type == ("plane" if terrain == "Flat" else "generator")
     assert (env.curriculum.terrain_levels is None) == (terrain == "Flat")
     assert (env.scene.height_scanner is None) == (terrain == "Flat")
@@ -35,15 +35,14 @@ def test_quadruped(terrain):
             assert term.params["asset_cfg"].joint_names == joints
             assert term.params["asset_cfg"].preserve_order
 
-    payload = model.find("worldbody//body[@name='payload_link']/inertial")
-    assert env.curriculum.payload_levels.func is PayloadCurriculum
-    params = env.curriculum.payload_levels.params
-    event = env.events.randomize_rigid_body_mass_base
-    assert event.mode == "reset"
-    assert event.params["asset_cfg"].body_names == ["payload_link"]
-    assert float(payload.attrib["mass"]) == params["nominal_mass"]
-    assert event.params["mass_distribution_params"] == (
-        params["min_payload"] / params["nominal_mass"],
-        params["initial_max_payload"] / params["nominal_mass"],
-    )
-    assert params["target_max_payload"] == 80.0
+    assert path.name == "E1_Quadruped.xml"
+    assert model.find("worldbody//body[@name='payload_link']") is None
+    assert env.scene.robot.init_state.pos == (0.0, 0.0, 0.676)
+    assert env.events.randomize_rigid_body_mass_base is None
+    assert env.events.randomize_rigid_body_mass_others.params["asset_cfg"].body_names == ["^(?!quadruped_base$).*"]
+    assert getattr(env.curriculum, "payload_levels", None) is None
+    assert env.rewards.ang_vel_xy_l2.func is mdp.ang_vel_xy_l2
+    assert env.rewards.ang_vel_xy_l2.weight == -0.05
+    assert env.rewards.base_height_l2 is None
+    assert getattr(env.rewards, "base_pitch_l2", None) is None
+    assert getattr(env.rewards, "feet_lateral_range_l2", None) is None

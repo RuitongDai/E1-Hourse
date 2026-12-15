@@ -9,7 +9,7 @@ from isaaclab.assets.articulation import ArticulationCfg
 
 from . import ASSETS_DIR
 
-_MJCF_PATH = ASSETS_DIR / "E1_Quadruped/mjcf/E1_Quadruped_payload.xml"
+_MJCF_PATH = ASSETS_DIR / "E1_Quadruped/mjcf/E1_Quadruped.xml"
 
 # Nominal values from the model's mjlab configuration: Kp, Kd, effort limit (N·m), home angle (rad).
 _JOINT_PARAMETERS = {
@@ -49,7 +49,6 @@ E1_QUADRUPED_CFG = ArticulationCfg(
         ],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # At the nominal joint angles, the lowest foot capsule is about 5 mm above a flat plane.
         pos=(0.0, 0.0, 0.663),
         joint_pos={
             ".*_hip_pitch_joint": -0.10,
