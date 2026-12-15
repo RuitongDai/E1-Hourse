@@ -1,0 +1,10 @@
+/.idea/
+/.venv*/
+/dist/
+/logs/
+/outputs/
+/.pytest_cache/
+/.ruff_cache/
+__pycache__/
+*.py[cod]
+/imgui.ini
