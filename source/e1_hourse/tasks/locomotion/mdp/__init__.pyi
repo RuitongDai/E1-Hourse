@@ -9,6 +9,19 @@
 """Explicit lazy exports; local names take precedence over upstream fallbacks."""
 
 __all__ = [
+    "FrozenNominalPolicy",
+    "PayloadResidualAction",
+    "PayloadResidualActionCfg",
+    "PayloadCurriculum",
+    "PayloadObservation",
+    "last_nominal_action",
+    "payload_privileged",
+    "base_pitch_l2",
+    "feet_lateral_range_l2",
+    "joint_tracking_error_l2",
+    "residual_torque_l2",
+    "residual_torque_rate_l2",
+    "torque_saturation_l2",
     "DiscreteCommandController",
     "DiscreteCommandControllerCfg",
     "GaitReward",
@@ -100,3 +113,15 @@ from .rewards import (
     feet_support_penalty,
 )
 from .utils import is_env_assigned_to_terrain, is_robot_on_terrain
+from .nominal_policy import FrozenNominalPolicy
+from .payload_actions import PayloadResidualAction, PayloadResidualActionCfg
+from .payload_curriculum import PayloadCurriculum
+from .payload_observations import PayloadObservation, last_nominal_action, payload_privileged
+from .payload_rewards import (
+    base_pitch_l2,
+    feet_lateral_range_l2,
+    joint_tracking_error_l2,
+    residual_torque_l2,
+    residual_torque_rate_l2,
+    torque_saturation_l2,
+)

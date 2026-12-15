@@ -1,11 +1,12 @@
 # E1-Hourse · E1 Quadruped
 
-本项目用 Isaac Lab 和 RSL-RL PPO 训练 26 关节 E1 四足机器人的速度跟踪策略。Flat 和 Rough 共用空载模型 `E1_Quadruped.xml`。Flat 对齐原项目 `e1_quadruped_flat/2026-12-09_14-38-04` 的实际训练配置。初始高度为 0.676 m，保留基座以外的机体质量随机化，关闭额外负载和负载课程。
+本项目用 Isaac Lab 和 RSL-RL PPO 训练 26 关节 E1 四足机器人的速度跟踪策略。Flat 和 Rough 共用空载模型 `E1_Quadruped.xml`，保留基座以外的机体质量随机化，关闭额外负载和负载课程。当前模型初始高度为 0.663 m，历史训练 `e1_quadruped_flat/2026-12-09_14-38-04` 的初始高度为 0.676 m。独立的 Payload 任务用该次训练导出的策略做负载补偿实验，见第 6 节。
 
 | 地形 | 任务 ID | 训练目录 | 默认迭代次数 |
 | --- | --- | --- | --- |
 | 平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_flat/` | 10000 |
 | 复杂地形 | `RobotLab-Isaac-Velocity-Rough-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_rough/` | 20000 |
+| 负载平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload` | `logs/rsl_rl/e1_quadruped_payload_flat/` | 10000 |
 
 ## 1. 环境配置
 
@@ -133,3 +134,71 @@ uv run --locked --extra importers isaaclab play \
 - [基础环境](source/e1_hourse/tasks/locomotion/velocity_env_cfg.py) 定义观测、动作、事件、奖励和仿真步长。
 - [Rough 配置](source/e1_hourse/tasks/locomotion/rough_env_cfg.py) 定义四足任务的奖励权重和随机化参数。[Flat 配置](source/e1_hourse/tasks/locomotion/flat_env_cfg.py) 继承该配置并切换到平地。
 - [PPO 配置](source/e1_hourse/tasks/locomotion/agents/rsl_rl_ppo_cfg.py) 定义网络结构、学习率、迭代次数和保存频率。
+
+## 6. P3 平地负载补偿
+
+**启动训练**
+
+在项目根目录运行。P1 已随项目提供，首次训练 P3 时省略 `--checkpoint`。
+
+```bash
+uv run --locked --extra importers isaaclab train \
+  --rl_library rsl_rl \
+  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
+  --num_envs 4096 --max_iterations 10000 \
+  --viz none physics=newton_mjwarp
+```
+
+首次检查可改用 `--num_envs 16 --max_iterations 2 --experiment_name p3_smoke`。没有 GPU 时可追加 `--device cpu agent.device=cpu env.sim.physics.use_cuda_graph=False`。启用 CPU 仿真集成测试可运行 `E1_NEWTON_TEST=1 .venv/bin/python -m pytest -q`，需要第 1 节的资源和导入器。
+
+**固定负载回放和对照**
+
+将下方的 `latest` 换成指定 P3 检查点路径可锁定同一模型。示例固定为 20 kg。
+
+```bash
+uv run --locked --extra importers isaaclab play \
+  --rl_library rsl_rl \
+  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
+  --checkpoint latest --num_envs 4 --viz newton_gl physics=newton_mjwarp \
+  'env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[20.0,20.0]'
+```
+
+- 固定质量时两个端点相等，课程停止升档。改为 `[0.0,0.0]` 可检查空载补偿归零。
+- 保持同一负载、种子和速度命令，追加 `env.actions.joint_pos.residual_torque_scale=0.0` 可测量仅靠 P1 的表现。比较速度误差、机身高度、关节跟踪误差、力矩饱和与提前终止情况。
+- 续训时在训练命令中加 `--checkpoint` 和 P3 的 `model_*.pt` 路径。PPO 检查点不保存环境课程计数。按日志中的 `Curriculum/payload_levels` 手动恢复负载上限，例如追加 `'env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[0.0,40.0]'`。新窗口从零开始计数。
+
+**模型和文件**
+
+- [冻结策略](source/e1_hourse/tasks/locomotion/mdp/nominal_policy.py) 使用 [P1 导出文件](source/e1_hourse/assets/E1_Quadruped/policies/nominal/) 中的 `policy_9999.pt` 批量推理。它与指定的 `policy_9999.onnx` 和外部权重 `.onnx.data` 来自同一次导出。任务检查 TorchScript 文件的 SHA-256，测试逐层核对 ONNX 权重。
+- [环境](source/e1_hourse/tasks/locomotion/payload_flat_env_cfg.py) 和 [机器人配置](source/e1_hourse/assets/e1_quadruped_payload.py) 仅用于 Payload。固定在基座上方 0.13 m 的 `payload_link` 模拟刚性配重。每回合重置时按绝对质量设置负载并缩放惯量。它没有模拟乘员主动移动。
+- [观测](source/e1_hourse/tasks/locomotion/mdp/payload_observations.py) 按顺序拼接 P1 的 87 维观测、当前 26 维 P1 动作、上一帧 26 维补偿原始动作、1 维归一化质量。P1 观测中的历史动作只取 P1 自己的输出。Critic 在 90 维无噪声观测上增加质量、上一帧 P1 动作、机身高度、四足接触和归一化执行力矩，共 148 维。
+- [PPO](source/e1_hourse/tasks/locomotion/agents/payload_ppo_cfg.py) 只更新补偿 Actor 和 Critic。**回放导出的 P3 模型仅包含 140 → 26 的补偿策略**，使用时还需要 P1 和下方的力矩计算。不能将其直接接入原来的 87 维位置策略接口。
+
+**力矩和课程**
+
+[动作模块](source/e1_hourse/tasks/locomotion/mdp/payload_actions.py) 每 20 ms 更新一次目标，沿用 P1 关节顺序、位置缩放和限位。显式 PD 每 5 ms 用当前关节状态计算力矩。以下计算按关节进行。
+
+```text
+q_target = clip_position(q_default + action_scale * a_P1)
+delta_tau = clip(mass_kg / 80, 0, 1) * 0.5 * tau_limit * tanh(a_P3)
+tau = clip(Kp * (q_target - q) - Kd * dq + delta_tau, -tau_limit, tau_limit)
+```
+
+仿真将零质量钳制到 1e-6 kg，动作模块将该值视作零。空载时补偿严格为零。原 Flat 使用隐式 PD，Payload 使用显式 PD，两者的瞬时力矩可能有差异。当前 Isaac Lab 版本提示显式执行器的这条执行路径已弃用，升级时应重新核对限幅和空载对照。
+
+[奖励](source/e1_hourse/tasks/locomotion/mdp/payload_rewards.py) 增加 0.658 m 的高度目标、机身俯仰、补偿幅度与变化、关节位置误差，以及请求力矩超过上限 90% 的惩罚。
+
+[负载课程](source/e1_hourse/tasks/locomotion/mdp/payload_curriculum.py) 默认从 0～20 kg 开始，每 10000 个控制步检查一次。初始分组为 0～2、2～10、10～20 kg，随后每 10 kg 增加一组。每组至少积累 64 个回合才评估。成功回合须完成至少 95% 时长、无提前失败，且线速度与角速度两项归一化平均跟踪得分均达到 0.75。连续两个评估窗口各组成功率均达到 90% 时，上限提高 10 kg，最高 80 kg。
+
+**关闭补偿的基线**
+
+在 CPU Newton MJWarp 上用种子 7 和两个并行环境做了 300 步直行测试。前进指令为 0.4 m/s，侧移与转向指令为零。关闭观测噪声、推力、增益、材质、其他机体质量和初始基座姿态随机化。均值排除前 25 步，提前重置的组不统计均值。
+
+| 策略与负载 | 平均前进速度 | 平均机身高度 | 6 秒内的表现 |
+| --- | --- | --- | --- |
+| Flat 隐式 PD，空载 | 0.404 m/s | 0.6628 m | 无重置 |
+| Payload 显式 PD，0 kg | 0.407 m/s | 0.6629 m | 无重置 |
+| Payload 显式 PD，20 kg | 0.410 m/s | 0.6535 m | 无重置 |
+| Payload 显式 PD，80 kg | — | — | 两个环境均在约 1.22 秒触发首次异常接触 |
+
+这些数据仅描述冻结 P1 且补偿为零时的一次短测。80 kg 只表示仿真课程上限。短训和回放无法确定实机额定承载能力或载人安全性。

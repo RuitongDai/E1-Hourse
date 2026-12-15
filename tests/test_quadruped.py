@@ -37,7 +37,7 @@ def test_quadruped(terrain):
 
     assert path.name == "E1_Quadruped.xml"
     assert model.find("worldbody//body[@name='payload_link']") is None
-    assert env.scene.robot.init_state.pos == (0.0, 0.0, 0.676)
+    assert env.scene.robot.init_state.pos == (0.0, 0.0, 0.663)
     assert env.events.randomize_rigid_body_mass_base is None
     assert env.events.randomize_rigid_body_mass_others.params["asset_cfg"].body_names == ["^(?!quadruped_base$).*"]
     assert getattr(env.curriculum, "payload_levels", None) is None

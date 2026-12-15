@@ -28,3 +28,13 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:E1QuadrupedRoughPPORunnerCfg",
     },
 )
+
+gym.register(
+    id="RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.payload_flat_env_cfg:E1QuadrupedPayloadFlatEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.payload_ppo_cfg:E1QuadrupedPayloadPPORunnerCfg",
+    },
+)

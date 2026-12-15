@@ -1,6 +1,7 @@
 import torch
 
 from isaaclab.managers import SceneEntityCfg
+from isaaclab.utils.math import quat_apply_inverse, yaw_quat
 
 
 def base_pitch_l2(
@@ -12,8 +13,6 @@ def base_pitch_l2(
     gravity_b = asset.data.projected_gravity_b.torch
 
     return torch.square(gravity_b[:, 0])
-
-from isaaclab.utils.math import quat_apply_inverse, yaw_quat
 
 
 def feet_lateral_range_l2(
@@ -53,3 +52,24 @@ def feet_lateral_range_l2(
         lower_error.square() + upper_error.square(),
         dim=1,
     )
+
+
+def residual_torque_l2(env):
+    term = env.action_manager.get_term("joint_pos")
+    return (term.residual_torque / term.torque_limits).square().sum(dim=-1)
+
+
+def residual_torque_rate_l2(env):
+    term = env.action_manager.get_term("joint_pos")
+    change = term.residual_torque - term.previous_residual_torque
+    return (change / term.torque_limits).square().sum(dim=-1)
+
+
+def torque_saturation_l2(env, threshold: float = 0.9):
+    term = env.action_manager.get_term("joint_pos")
+    ratio = term.requested_torque.abs() / term.torque_limits
+    return (ratio - threshold).clamp_min(0).square().sum(dim=-1)
+
+
+def joint_tracking_error_l2(env):
+    return env.action_manager.get_term("joint_pos").position_error.square().sum(dim=-1)
