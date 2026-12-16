@@ -402,3 +402,21 @@ uv run --no-project --with numpy --with onnxruntime python scripts/export/benchm
 ```
 
 本机对 `model_8000` 做了 0～80 kg、每 10 kg 一组的单次直行检查。每组 12 s，前 2 s 站立，接下来 2 s 策略渐入。9 组均跑满。80 kg 组后 8 s 的机身平均前向速度为 0.408 m/s，平均侧向速度为 0.050 m/s。末次采样时世界坐标横向偏移约 0.99 m，偏航约 20.85°。当前指令直接给偏航角速度，未启用航向保持。该检查用于验证部署流程，负载对照统计见第 7 节。
+
+## 10. P6 Sim2Real
+
+[真机部署说明](deploy/README.md#sim2real) 包含安装、IMU 与关节映射核对、连续推理、手柄演练和控制模式边界。DroidUp SDK 已在 [deploy/sdk](deploy/sdk/) 独立打包，使用部署环境中的可编辑安装。真机与仿真共用合并模型、手柄和状态机，分别加载控制参数。
+
+```bash
+# 首次安装，在已创建 .venv-deploy 的仓库根目录执行
+uv --no-config pip install --python .venv-deploy/bin/python -r deploy/requirements-real.txt pytest
+
+# 离线检查，不访问机器人
+.venv-deploy/bin/python -m deploy.sim2real.main --validate-policy-only
+.venv-deploy/bin/python -m pytest -q deploy/tests/test_sim2real.py
+
+# 确认硬件地址后读取一次反馈并推理，不发送电机命令
+.venv-deploy/bin/python -m deploy.sim2real.main --read-only
+```
+
+默认只读。`--shadow` 可用实机反馈连续推理并保存 JSONL。只有明确选择 `--control` 才能发送命令。当前非零负载控制默认关闭，固件前馈行为和实际控制时序仍需验证。

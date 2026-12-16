@@ -1,0 +1,20 @@
+# Independent of Sim2Sim. The E1 controller profiles use vx, vy, yaw rate order.
+gamepad_index: 0
+deadzone: 0.15
+stand_duration_s: 2.0
+action_ramp_s: 2.0
+command_limit: [1.0, 1.0, 1.0]
+command_slew_per_s: [0.5, 0.5, 1.0]
+planar_threshold: 0.2
+feedback_max_age_s: 0.1
+rpc_timeout_s: 0.1
+startup_timeout_s: 3.0
+
+# Legacy E1 drive profile in each controller's sdk_order. Check against actual hardware.
+# Real writes require --control, gamepad X and advancing feedback.
+# Do not use a nonzero payload for control until position mode's torque semantics are verified.
+feedforward_verified: false
+drive:
+  kp: [200, 200, 80, 200, 80, 60, 200, 200, 80, 200, 80, 60, 150]
+  kd: [5, 5, 3, 5, 3, 2, 5, 5, 3, 5, 3, 2, 4]
+  max_torque: [120, 120, 36, 120, 36, 30, 120, 120, 36, 120, 36, 30, 60]
