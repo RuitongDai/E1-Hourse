@@ -151,6 +151,20 @@ uv run --locked --extra importers isaaclab train \
 
 首次检查可改用 `--num_envs 16 --max_iterations 2 --experiment_name p3_smoke`。没有 GPU 时可追加 `--device cpu agent.device=cpu env.sim.physics.use_cuda_graph=False`。启用 CPU 仿真集成测试可运行 `E1_NEWTON_TEST=1 .venv/bin/python -m pytest -q`，需要第 1 节的资源和导入器。
 
+**探索与监控**
+
+P3 的高斯探索标准差初始值为 0.3，采样时限制在 0.05～0.5，熵系数为 0.0001。每 500 轮保存一次检查点。旧检查点会恢复原来的网络和优化器参数，限制探索噪声无法直接修正已经饱和的网络输出。建议保留旧实验，从头训练新版 P3。
+
+训练终端和 TensorBoard 每轮记录以下指标。饱和率按全部环境、控制步和关节统计，取值为 0～1。计算在负载和力矩缩放之前进行，电机力矩是否达到上限需要另行检查。
+
+| 指标 | 含义 |
+| --- | --- |
+| `Policy/mean_std` | 各关节实际采样标准差的均值 |
+| `Payload/action_saturation_rate` | 加入探索噪声后，动作经过 tanh 的绝对值超过 0.95 的比例 |
+| `Payload/mean_saturation_rate` | 在同一批观测上，去掉采样噪声后超过相同阈值的比例 |
+| `Payload/actor_mean` | 补偿 Actor 的原始输出均值，保留正负号 |
+| `Payload/actor_abs_mean` | 补偿 Actor 的原始输出绝对值均值，避免正负抵消 |
+
 **固定负载回放和对照**
 
 将下方的 `latest` 换成指定 P3 检查点路径可锁定同一模型。示例固定为 20 kg。

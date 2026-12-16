@@ -50,8 +50,34 @@ def test_payload_config():
     assert not re.fullmatch(other, "payload_link") and not re.fullmatch(other, "quadruped_base")
     assert agent.obs_groups == {"actor": ["policy"], "critic": ["critic"]}
     assert agent.actor.hidden_dims == [256, 128, 64] and agent.actor.distribution_cfg.init_std == 0.3
+    assert tuple(agent.actor.distribution_cfg.std_range) == (0.05, 0.5)
+    assert agent.algorithm.entropy_coef == 1e-4
+    assert agent.save_interval == 500
     assert agent.critic.hidden_dims == [512, 256, 128]
     assert agent.experiment_name == "e1_quadruped_payload_flat"
+
+
+def test_payload_exploration():
+    from isaaclab.utils import to_dict
+    from rsl_rl.modules import GaussianDistribution
+    from rsl_rl.utils import resolve_callable
+
+    from e1_hourse.tasks.locomotion.agents.payload_ppo import PayloadPPO, residual_metrics
+
+    _, agent = config()
+    assert resolve_callable(to_dict(agent)["algorithm"]["class_name"]) is PayloadPPO
+    cfg = agent.actor.distribution_cfg
+    dist = GaussianDistribution(3, init_std=cfg.init_std, std_range=cfg.std_range)
+    with torch.no_grad():
+        dist.std_param.copy_(torch.tensor([0.001, 0.3, 8.32]))
+        dist.update(torch.zeros(1, 3))
+        torch.testing.assert_close(dist.std, torch.tensor([[0.05, 0.3, 0.5]]))
+
+    metrics = residual_metrics(torch.tensor([[-2., 0., 0., 0.]]), torch.tensor([[-2., 2., 0., 1.]]))
+    assert metrics["Payload/action_saturation_rate"] == 0.25
+    assert metrics["Payload/mean_saturation_rate"] == 0.5
+    assert metrics["Payload/actor_mean"] == 0.25
+    assert metrics["Payload/actor_abs_mean"] == 1.25
 
 
 def test_frozen_export():
