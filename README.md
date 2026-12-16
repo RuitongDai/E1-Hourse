@@ -8,7 +8,7 @@
 | 复杂地形 | `RobotLab-Isaac-Velocity-Rough-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_rough/` | 20000 |
 | 负载平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload` | `logs/rsl_rl/e1_quadruped_payload_flat/` | 10000 |
 
-已训练好 P3 时，可直接跳到[第 7 节固定负载对照评估](#7-p35-固定负载对照评估)或[第 8 节双 Actor 合并导出](#8-p4-双-actor-合并导出)。
+已训练好 P3 时，可直接跳到[第 7 节固定负载对照评估](#7-p35-固定负载对照评估)、[第 8 节双 Actor 合并导出](#8-p4-双-actor-合并导出)或[第 9 节 Sim2Sim](#9-p5-原生-mujoco-sim2sim)。
 
 ## 1. 环境配置
 
@@ -388,3 +388,17 @@ uv run --no-project --with numpy --with onnxruntime python scripts/export/benchm
   --nominal source/e1_hourse/assets/E1_Quadruped/policies/nominal/policy_9999.onnx \
   --payload logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/exported/policy_8000.onnx
 ```
+
+## 9. P5 原生 MuJoCo Sim2Sim
+
+使用独立部署环境和第 8 节合并模型。`--payload` 同时设置仿真刚性负载和策略输入，默认 0 kg。首次安装、手柄测试、状态切换和记录格式见 [deploy/README.md](deploy/README.md)。
+
+```bash
+# 桌面与手柄模式。按 X，等 STANDBY 后按 A，Y 进入阻尼，Back 重置，B 退出
+.venv-deploy/bin/python -m deploy.sim2sim.main --payload 0
+
+# 没有手柄时自动站立并直行。去掉 --headless 可打开 MuJoCo 窗口
+.venv-deploy/bin/python -m deploy.sim2sim.main --headless --payload 40 --command 0.4 0 0 --duration 12
+```
+
+本机对 `model_8000` 做了 0～80 kg、每 10 kg 一组的单次直行检查。每组 12 s，前 2 s 站立，接下来 2 s 策略渐入。9 组均跑满。80 kg 组后 8 s 的机身平均前向速度为 0.408 m/s，平均侧向速度为 0.050 m/s。末次采样时世界坐标横向偏移约 0.99 m，偏航约 20.85°。当前指令直接给偏航角速度，未启用航向保持。该检查用于验证部署流程，负载对照统计见第 7 节。
