@@ -8,6 +8,8 @@
 | 复杂地形 | `RobotLab-Isaac-Velocity-Rough-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_rough/` | 20000 |
 | 负载平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload` | `logs/rsl_rl/e1_quadruped_payload_flat/` | 10000 |
 
+已训练好 P3 时，可直接跳到[第 7 节固定负载对照评估](#7-p35-固定负载对照评估)或[第 8 节双 Actor 合并导出](#8-p4-双-actor-合并导出)。
+
 ## 1. 环境配置
 
 以下命令适用于 Linux、NVIDIA GPU、Python 3.12 和 uv。锁文件使用 CUDA 13.0 版 PyTorch。先用 `nvidia-smi` 确认驱动能访问 GPU。图形回放还需要可用的桌面和 OpenGL。
@@ -186,7 +188,7 @@ uv run --locked --extra importers isaaclab play \
 - [冻结策略](source/e1_hourse/tasks/locomotion/mdp/nominal_policy.py) 使用 [P1 导出文件](source/e1_hourse/assets/E1_Quadruped/policies/nominal/) 中的 `policy_9999.pt` 批量推理。它与指定的 `policy_9999.onnx` 和外部权重 `.onnx.data` 来自同一次导出。任务检查 TorchScript 文件的 SHA-256，测试逐层核对 ONNX 权重。
 - [环境](source/e1_hourse/tasks/locomotion/payload_flat_env_cfg.py) 和 [机器人配置](source/e1_hourse/assets/e1_quadruped_payload.py) 仅用于 Payload。固定在基座上方 0.13 m 的 `payload_link` 模拟刚性配重。每回合重置时按绝对质量设置负载并缩放惯量。它没有模拟乘员主动移动。
 - [观测](source/e1_hourse/tasks/locomotion/mdp/payload_observations.py) 按顺序拼接 P1 的 87 维观测、当前 26 维 P1 动作、上一帧 26 维补偿原始动作、1 维归一化质量。P1 观测中的历史动作只取 P1 自己的输出。Critic 在 90 维无噪声观测上增加质量、上一帧 P1 动作、机身高度、四足接触和归一化执行力矩，共 148 维。
-- [PPO](source/e1_hourse/tasks/locomotion/agents/payload_ppo_cfg.py) 只更新补偿 Actor 和 Critic。**回放导出的 P3 模型仅包含 140 → 26 的补偿策略**，使用时还需要 P1 和下方的力矩计算。不能将其直接接入原来的 87 维位置策略接口。
+- [PPO](source/e1_hourse/tasks/locomotion/agents/payload_ppo_cfg.py) 只更新补偿 Actor 和 Critic。**回放导出的 P3 模型仅包含 140 → 26 的补偿策略**，使用时还需要 P1 和下方的力矩计算。要在一次推理中运行两个 Actor，请按[第 8 节](#8-p4-双-actor-合并导出)合并导出。
 
 **力矩和课程**
 
@@ -216,3 +218,173 @@ tau = clip(Kp * (q_target - q) - Kd * dq + delta_tau, -tau_limit, tau_limit)
 | Payload 显式 PD，80 kg | — | — | 两个环境均在约 1.22 秒触发首次异常接触 |
 
 这些数据仅描述冻结 P1 且补偿为零时的一次短测。80 kg 只表示仿真课程上限。短训和回放无法确定实机额定承载能力或载人安全性。
+
+## 7. P3.5 固定负载对照评估
+
+[评估程序](scripts/evaluation/evaluate_payload.py) 读取 P3 训练检查点 `model_*.pt`，自动加载第 6 节的冻结 P1。两组都用同一个 Payload 环境、显式 PD、相同的速度指令和成对的初始状态。`nominal` 关闭补偿，`residual` 使用 P3 的确定性输出与 0.5 力矩缩放。评估不更新权重，也不向训练目录写入文件。
+
+### 7.1 先跑小规模对照
+
+在项目根目录运行。以下示例选取 0、40、80 kg，每个负载各测试两种模式、8 个环境，合计 48 个首回合。`--local-plane` 使用随工具提供的[水平碰撞平面](scripts/evaluation/plane.usda)，沿用任务地面物理材质，适合缺少在线资源时的离线预检。
+
+```bash
+CKPT=logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/model_8000.pt
+uv run --locked --extra importers python scripts/evaluation/evaluate_payload.py \
+  --checkpoint "$CKPT" --device cpu --local-plane \
+  --payloads 0 40 80 --num_envs 8 --seeds 7 --duration 20 --vx 0.4 \
+  --output outputs/evaluation/check_8000 --plot
+```
+
+先看 `summary.csv` 的 `completed`、`survival_rate` 和 `success_rate`。0 kg 时两组的 `residual_abs_nm` 均应为 0。若重载下存活率高而任务成功率低，先查看平面速度及偏航角速度误差，再检查关节限幅和机身姿态。
+
+下表是上述模型在离线平面的 CPU 预检结果。指令为前进 0.4 m/s，每组 8 个首回合，仅使用种子 7。分子分别表示跑满 20 秒的回合数和同时通过速度跟踪门槛的回合数。
+
+| 负载 | 补偿 | 跑满时长 | 任务成功 | 平面速度 RMSE（m/s） | 平均机身高度（m） |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0 kg | 关 / 开 | 各 8/8 | 各 8/8 | 0.0477 | 0.6630 |
+| 40 kg | 关 | 8/8 | 0/8 | 0.2394 | 0.6351 |
+| 40 kg | 开 | 8/8 | 8/8 | 0.0649 | 0.6629 |
+| 80 kg | 关 | 0/8 | 0/8 | — | — |
+| 80 kg | 开 | 8/8 | 8/8 | 0.0738 | 0.6644 |
+
+80 kg 无补偿组平均在 1.38 s 终止。开启补偿后，四个踝俯仰关节都出现过请求力矩超限，左前踝最高，平均占该关节采样点的 0.40%。上述数据只适用于本次预检。
+
+### 7.2 正式直行实验
+
+正式实验默认加载 Isaac Lab 原始地面，需要第 1 节的资源。以下命令跑 9 个负载、2 种模式、5 个种子，每组 128 个并行环境，共 11520 个首回合。默认输出目录由训练时间戳和模型文件名确定。
+
+```bash
+CKPT=logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/model_8000.pt
+uv run --locked --extra importers python scripts/evaluation/evaluate_payload.py \
+  --checkpoint "$CKPT" --device cuda:0 \
+  --payloads 0 10 20 30 40 50 60 70 80 --modes nominal residual \
+  --num_envs 128 --seeds 1 2 3 4 5 --duration 20 --vx 0.4 --plot
+```
+
+每一组相同指令、负载和种子的对照全部完成后，工具将数据保存到输出目录的 `.batches/`。中断后在原命令末尾追加 `--resume`，程序会校验配置及模型哈希，复用完整组并重跑缺失组。重新实验时可指定新的 `--output`，默认拒绝写入非空目录。不要让两个进程同时写同一个目录。
+
+### 7.3 多方向实验与绘图
+
+`--suite` 依次测试站立、0.3 / 0.4 / 0.8 m/s 前进、0.4 m/s 后退、左右各 0.3 m/s 侧移、左右各 0.5 rad/s 转向。每条命令单独汇总和绘图。单独测试时用 `--vx`、`--vy`、`--yaw`，例如原地转向用 `--vx 0 --yaw 0.5`。任务会将不超过 0.2 m/s 的平移指令清零，评估程序会拒绝该范围内的非零指令。
+
+```bash
+uv run --locked --extra importers python scripts/evaluation/evaluate_payload.py \
+  --checkpoint logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/model_8000.pt \
+  --suite --payloads 0 20 40 60 80 --num_envs 128 --seeds 1 2 3 4 5 \
+  --output outputs/evaluation/motions_8000 --plot
+```
+
+已完成的实验可独立重绘，无需启动仿真。下面的路径对应第 7.2 节。
+
+```bash
+uv run --locked --extra importers python scripts/evaluation/plot_results.py \
+  --results outputs/evaluation/2026-12-16_09-44-29/model_8000
+```
+
+### 7.4 统计口径与文件
+
+- 关闭探索噪声、观测噪声、课程、随机推力、关节增益、接触材质和其他机体质量随机化。保留任务的初始机身位姿随机化。每组核对实际负载、指令和两种模式的初始状态。
+- [采集器](scripts/evaluation/recorder.py) 从起步开始记录，包含终止帧，每个环境只统计第一次重置前的回合。关节位置、速度和力矩按 200 Hz 采集，机身状态和足端接触按 50 Hz 采集。时长必须是 0.02 s 的正整数倍。
+- **存活率**统计完整运行指定时长且无异常终止或越界的回合。**任务成功率**还要求全程机身坐标系平面速度向量 RMSE 小于 0.1 m/s、偏航角速度 RMSE 小于 0.15 rad/s。可用 `--velocity-tol` 和 `--yaw-tol` 调整。两者都以全部试验为分母，CSV 比例值为 0～1。
+- [指标计算](scripts/evaluation/metrics.py) 用 0.658 m 作为机身目标高度。关节利用率为执行力矩绝对值除以仿真上限，超限率统计限幅前请求力矩绝对值超过上限的比例。机械功率取各关节力矩与角速度乘积的绝对值之和。足滑指标使用接触时踝部连杆原点的平面速度作近似。
+- 汇总中的姿态、跟踪、功率等指标按跑满时长的有效回合取均值。没有完整回合时留空。失败组仍保留存活时间和终止前的关节统计，比较不同组时需同时查看样本量。刚性配重仿真结果无法证明实机额定承重或载人安全性。
+
+| 输出 | 内容 |
+| --- | --- |
+| `config.yaml` | 模型路径与 SHA-256、地面选项、步长、种子、速度指令、初始位姿范围和阈值 |
+| `summary.csv` | 每个指令、负载和模式一行，跨种子汇总，平均存活时长包含失败回合 |
+| `episodes.csv` | 每个种子与环境的首回合时长、存活和成功标记、速度、姿态、振动、足滑与关节指标 |
+| `joint_metrics.csv` | 每组每个关节一行，包含失败前缀，各环境等权平均，峰值利用率取组内最大值 |
+| `trajectories/*.npz` | 每组默认保存环境 0 的首回合。物理步时间轴 `physics_s` 对应 `q/dq/target/pd/residual/requested/applied`，控制步时间轴 `control_s` 对应机身位姿、速度、足端位置和接触状态 |
+| `figures/` | [绘图程序](scripts/evaluation/plot_results.py) 生成存活与成功率、速度跟踪、高度、姿态、关节跟踪、补偿与功率、26 关节峰值利用率热力图，以及最大负载下第一个种子环境 0 的右前踝关节分析和力矩分解图 |
+
+`--traces N` 控制每组保留的轨迹数。设为 0 可减少磁盘占用，此时只生成前 7 张统计图。完整评估目录位于 Git 忽略的 `outputs/` 下。
+
+## 8. P4 双 Actor 合并导出
+
+[导出工具](scripts/export/export_combined.py) 将冻结的 P1 和选定的 P3 封装为单个 FP32 ONNX，固定批量为 1。模型内嵌全部权重，不需要 `.onnx.data`。本节使用第 8000 轮作示例，评估结束后可换用其他兼容检查点。导出不启动仿真，也不修改训练目录或评估结果。
+
+### 8.1 导出与验证
+
+在项目根目录运行。保留训练目录中的 `params/env.yaml` 和 `params/agent.yaml`，工具从中读取训练时的关节顺序、控制参数、观测处理和网络结构。默认 P1 是项目内的 `policy_9999.pt`，可通过 `--nominal` 指向同一模型的副本，SHA-256 必须与训练记录一致。
+
+```bash
+CKPT=logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/model_8000.pt
+.venv/bin/python scripts/export/export_combined.py \
+  --checkpoint "$CKPT" --verify --benchmark
+```
+
+默认输出为 `outputs/policies/<训练时间戳>/model_<轮数>/`。已有同名结果时，直接使用第 8.3 节复验，或在导出命令后追加 `--output outputs/policies/another_export` 指定新目录。全部请求的检查成功后才发布文件。
+
+| 文件 | 用途 |
+| --- | --- |
+| `combined_policy_8000.onnx` | 单文件双 Actor 推理，opset 18 |
+| `policy_config.yaml` | 输入输出索引、尺度、裁剪、历史动作、关节参数、来源与文件哈希 |
+| `combined_policy_8000.pt` | 同一计算逻辑的 TorchScript 版本 |
+| `verification.json` | `--verify` 生成的单帧与连续反馈误差、质量门控和验证后端 |
+| `benchmark.json` | `--benchmark` 生成的单模型与双会话 CPU 延迟、文件大小、运行后端 |
+
+仿真接入时使用 ONNX 和配套 YAML。仅加载第 6 节回放生成的 `policy_8000.onnx` 会得到单独的 P3，输入输出维度不同。导出目录由 Git 忽略，迁移工作区时请另行复制。
+
+### 8.2 模型接口
+
+[组合网络](scripts/export/combined_policy.py) 接受已预处理的 `obs`，形状为 `[1, 114]`。以下切片均为左闭右开。按 YAML 中的 `joint_names` 排列所有关节向量，在模型外先裁剪再缩放，不要重复处理已缩放的观测。
+
+| 输入切片 | 数值 |
+| --- | --- |
+| `0:3` | 机身坐标系角速度，rad/s，缩放 0.25 |
+| `3:6` | 机身坐标系下的单位重力向量 |
+| `6:9` | 前进、侧移、偏航角速度指令，单位为 m/s、m/s、rad/s |
+| `9:35` | 相对默认位置的关节角，rad |
+| `35:61` | 相对默认速度的关节角速度，rad/s，缩放 0.05 |
+| `61:87` | 上一帧 P1 原始动作，按 P1 观测规则裁剪 |
+| `87:113` | 上一帧 P3 原始动作，保留 tanh 前的值 |
+| `113:114` | 归一化质量。将 kg 除以 YAML 的 `max_mass` 后限制在 0～1，当前训练值为 80 kg，质量不超过 1e-6 kg 时置零 |
+
+模型内部先用前 87 维计算 P1，再拼接 87 维观测、26 维当前 P1 动作、26 维历史 P3 动作和归一化质量，供 P3 使用。输出 `actions` 形状为 `[1, 52]`。
+
+- `actions[:, :26]` 为 P1 原始动作，`actions[:, 26:]` 为 P3 原始动作。首次运行或重置时，两份历史清零。每个策略周期结束后用这两段原始输出更新历史。
+- 模型外依照第 6 节计算位置目标及前馈力矩，参考 `postprocess()`。空载时归零的是补偿力矩。P3 原始输出仍可非零。
+- 策略周期为 20 ms，仿真 PD 周期为 5 ms。外部控制器负责 PD、力矩相加和限幅。YAML 中的增益与力矩限值取自训练仿真，数据一致性测试不能替代闭环验证或实机能力验证。
+
+以下示例使用 NumPy 和 ONNX Runtime 展示当前模型的历史反馈。调用方每个策略周期传入前 61 维已处理的观测，并将返回值保存为下一帧的 `history`。
+
+```python
+import numpy as np
+import onnxruntime as ort
+
+session = ort.InferenceSession(
+    "outputs/policies/2026-12-16_09-44-29/model_8000/combined_policy_8000.onnx",
+    providers=["CPUExecutionProvider"],
+)
+history = np.zeros((1, 52), dtype=np.float32)  # 每次重置重新清零
+
+def infer(obs61, mass_kg, history):
+    obs = np.empty((1, 114), dtype=np.float32)
+    obs[:, :61] = obs61
+    obs[:, 61:87] = np.clip(history[:, :26], -100, 100)
+    obs[:, 87:113] = history[:, 26:]
+    obs[:, 113] = 0.0 if mass_kg <= 1e-6 else min(mass_kg / 80.0, 1.0)
+    return session.run(["actions"], {"obs": obs})[0]
+```
+
+### 8.3 单独复验和测时
+
+[一致性验证](scripts/export/verify_combined.py) 会核对源模型和输出文件哈希、YAML 以及网络输出。在 0、20、40、60、80 kg 共比较 160 组单帧输入，并用 1000 帧合成传感器序列让各模型独立更新动作历史。默认误差判据为 `atol=1e-5`、`rtol=1e-4`。若发现同轮独立 P3 TorchScript，会先比对权重再用它作参考。移动过源模型时可追加 `--checkpoint` 和 `--nominal` 指向新路径。
+
+```bash
+OUT=outputs/policies/2026-12-16_09-44-29/model_8000
+.venv/bin/python scripts/export/verify_combined.py --directory "$OUT"
+```
+
+[测时工具](scripts/export/benchmark.py) 先比较单会话和双会话的数值，再预热 100 次并交替计时 1000 次。双会话计入中间观测拼接，均不计加载、传感器采集或 PD 时间。验证和测时优先使用 ONNX Runtime。未安装时会用 `onnx.reference`，请查看报告中的 `backend`，参考解释器耗时不代表部署性能。导出时可追加 `--runtime-python /path/to/python`，单独指定已装 NumPy、ONNX Runtime 的测时解释器。
+
+如已有两个原始 ONNX 及各自的外部权重，可使用下面的命令在独立环境重测。它会更新该目录下的 `benchmark.json`。首次通过 uv 获取依赖需要网络或本地缓存。
+
+```bash
+OUT=outputs/policies/2026-12-16_09-44-29/model_8000
+uv run --no-project --with numpy --with onnxruntime python scripts/export/benchmark.py \
+  --model "$OUT/combined_policy_8000.onnx" \
+  --nominal source/e1_hourse/assets/E1_Quadruped/policies/nominal/policy_9999.onnx \
+  --payload logs/rsl_rl/e1_quadruped_payload_flat/2026-12-16_09-44-29/exported/policy_8000.onnx
+```

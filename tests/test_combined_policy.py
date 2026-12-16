@@ -1,0 +1,95 @@
+"""Offline P4 checks, with no training logs or simulator required."""
+
+import json
+
+import numpy as np
+import onnx
+import pytest
+import torch
+import yaml
+
+from scripts.export.combined_policy import NOMINAL, CombinedPolicy, postprocess
+from scripts.export.export_combined import export
+from scripts.export.training_config import expand, training_config
+from scripts.export.verify_combined import verify_package
+
+
+@pytest.fixture
+def checkpoint(tmp_path):
+    from isaaclab.utils.io import dump_yaml
+    from isaaclab_tasks.utils import resolve_task_config
+    from rsl_rl.modules import MLP
+
+    import e1_hourse.tasks.locomotion  # noqa: F401
+
+    env, agent = resolve_task_config("RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload",
+                                     "rsl_rl_cfg_entry_point", overrides=["physics=newton_mjwarp"])
+    for key, cfg in [("agent", agent), ("env", env)]:
+        dump_yaml(str(tmp_path / "params" / f"{key}.yaml"), cfg)
+    path = tmp_path / "model_42.pt"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(42)
+        actor = MLP(140, 26, agent.actor.hidden_dims)
+    state = {"mlp." + name: p for name, p in actor.state_dict().items()}
+    state["distribution.std_param"] = torch.ones(26)
+    torch.save({"actor_state_dict": state, "iter": 42}, path)
+    return path
+
+
+def test_input_layout():
+    class Base(torch.nn.Module):
+        def forward(self, x):
+            assert x.shape == (1, 87)
+            return x[:, 61:] * 2
+
+    class Residual(torch.nn.Module):
+        def forward(self, x):
+            torch.testing.assert_close(x[:, :87], obs[:, :87])
+            torch.testing.assert_close(x[:, 87:113], 2 * obs[:, 61:87])
+            torch.testing.assert_close(x[:, 113:139], obs[:, 87:113])
+            torch.testing.assert_close(x[:, 139:], obs[:, 113:])
+            return x[:, 113:139] - 5
+
+    obs = torch.arange(114, dtype=torch.float32).unsqueeze(0)
+    output = CombinedPolicy(Base(), Residual())(obs)
+    torch.testing.assert_close(output[:, :26], 2 * obs[:, 61:87])
+    torch.testing.assert_close(output[:, 26:], obs[:, 87:113] - 5)
+
+
+def test_metadata_and_mass_gate(checkpoint):
+    cfg = training_config(checkpoint, NOMINAL)
+    assert cfg["joint_names"][4] == "front_right_ankle_pitch_joint"
+    assert cfg["torque_limits"][4] == 36
+    assert cfg["control"]["policy_dt"] == 0.02 and cfg["control"]["physics_dt"] == 0.005
+    assert cfg["observation"]["last_payload_action"]["indices"] == [87, 113]
+    assert cfg["observation"]["mass_ratio"]["scale"] == 1/80
+    actions = np.ones((1, 52), dtype=np.float32)
+    target, empty = postprocess(actions, 0., cfg)
+    assert target[0, 4] == pytest.approx(-0.25 + 0.1125)
+    assert not empty.any()
+    _, half = postprocess(actions, 0.5, cfg)
+    assert half[0, 4] == pytest.approx(9 * np.tanh(1.))
+    with pytest.raises(ValueError, match="one training parameter"):
+        expand({".*": 0., "front.*": 1.}, cfg["joint_names"])
+    with pytest.raises(ValueError, match="SHA-256"):
+        training_config(checkpoint, checkpoint)
+
+
+def test_package_roundtrip(checkpoint, tmp_path):
+    directory = tmp_path / "output"
+    export(checkpoint, output=directory, verify=True)
+    assert {x.name for x in directory.iterdir()} == {
+        "combined_policy_42.onnx", "combined_policy_42.pt", "verification.json", "policy_config.yaml"
+    }
+    model = onnx.load(directory / "combined_policy_42.onnx", load_external_data=False)
+    assert len(model.graph.initializer) >= 16
+    assert not any(t.external_data for t in model.graph.initializer)
+    assert json.loads((directory / "verification.json").read_text())["passed"]
+    with pytest.raises(FileExistsError):
+        export(checkpoint, output=directory)
+    config = directory / "policy_config.yaml"
+    data = yaml.safe_load(config.read_text())
+    data["action_scale"][4] += 0.25
+    config.write_text(yaml.safe_dump(data))
+    with pytest.raises(ValueError, match="action_scale"):
+        verify_package(directory)

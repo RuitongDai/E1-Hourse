@@ -88,6 +88,7 @@ module-root = "source"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra"
 
 [[tool.uv.index]]
