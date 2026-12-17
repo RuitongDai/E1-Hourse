@@ -18,7 +18,8 @@ class State(Enum):
 
 
 class Controller:
-    def __init__(self, policy: Policy, config):
+    def __init__(self, policy: Policy, config, estimator=None):
+        self.estimator = estimator
         self.policy = policy
         self.limits = vector(config["command_limit"], 3, "command_limit")
         self.delta = vector(config["command_slew_per_s"], 3, "command_slew_per_s") * policy.dt
@@ -36,6 +37,10 @@ class Controller:
         self.state = State.IDLE
         self.reset()
 
+    @property
+    def ready(self):
+        return self.estimator is None or self.estimator.ready
+
     def reset(self):
         self._enter(State.IDLE)
 
@@ -44,6 +49,9 @@ class Controller:
         self.steps = 0
         self.command.fill(0)
         self.policy.reset()
+        if self.estimator is not None and state != State.LOCOMOTION:
+            self.estimator.reset()
+            self.policy.set_mass(0.0)
 
     def tick(self, feedback, requested, events):
         """Return a position target and feedforward, or None when not commanding."""
@@ -56,8 +64,13 @@ class Controller:
         elif "stand" in events:
             self.start_q = q.copy()
             self._enter(State.STANDING)
-        elif "start" in events and self.state == State.STANDBY:
-            self._enter(State.LOCOMOTION)
+        elif self.state == State.STANDBY:
+            start = "start" in events
+            if self.estimator is not None:
+                start = self.estimator.standby(feedback, start)
+                self.policy.set_mass(self.estimator.kg)
+            if start:
+                self._enter(State.LOCOMOTION)
 
         p = self.policy
         home = p.default_joint_positions
@@ -78,7 +91,13 @@ class Controller:
         if np.linalg.norm(request[:2]) <= self.threshold:
             request[:2] = 0
         self.command += np.clip(request - self.command, -self.delta, self.delta)
+        if self.estimator is not None:
+            self.estimator.moving(feedback, self.command)
+            p.set_mass(self.estimator.kg)
         target, ff = p.infer(gyro, gravity, self.command, q, dq)
         alpha = min(1.0, self.steps / self.ramp_steps) if self.ramp_steps else 1.0
         self.steps += 1
-        return home + alpha * (target - home), alpha * ff
+        targets = home + alpha * (target - home), alpha * ff
+        if self.estimator is not None:
+            self.estimator.last = targets
+        return targets

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1140" viewBox="0 0 1600 1140" role="img" aria-labelledby="title desc">
+<title id="title">E1 四足机器人负载控制架构</title>
+<desc id="desc">从空载策略、残差策略训练到合并导出和独立估重。仿真控制时，基础策略输出位置动作，残差策略输出补偿动作。估计质量同时进入残差策略和力矩缩放。底部列出仿真和真机接口。</desc>
+<defs>
+<marker id="g" markerWidth="13" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L13 6L0 12Z" fill="#445F71"/></marker>
+<marker id="b" markerWidth="13" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L13 6L0 12Z" fill="#245BB2"/></marker>
+<marker id="t" markerWidth="13" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L13 6L0 12Z" fill="#007464"/></marker>
+<marker id="o" markerWidth="13" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L13 6L0 12Z" fill="#A84C10"/></marker>
+</defs>
+<rect x="0" y="0" width="1600" height="1140" rx="0" fill="#F6F9FC" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="1600" height="89" rx="0" fill="#142E43" stroke="none" stroke-width="2"/>
+<text x="50" y="58" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="38" font-weight="700" fill="white" text-anchor="start">E1  四足机器人负载控制架构</text>
+<text x="1050" y="55" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#D4E4ED" text-anchor="start">26 个驱动关节     /     负载范围  0–80 kg     /     平地仿真</text>
+<rect x="48" y="118" width="47" height="36" rx="7" fill="#142E43" stroke="none" stroke-width="2"/>
+<text x="71" y="145" font-family="DejaVu Sans Mono,monospace" font-size="20" font-weight="700" fill="white" text-anchor="middle">01</text>
+<text x="111" y="146" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="27" font-weight="700" fill="#142E43" text-anchor="start">离线训练与模型导出</text>
+<rect x="48" y="171" width="355" height="143" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="69" y="210" font-family="DejaVu Sans Mono,monospace" font-size="22" font-weight="700" fill="#245BB2" text-anchor="start">P1</text>
+<text x="122" y="211" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#245BB2" text-anchor="start">空载步态</text>
+<text x="69" y="251" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#142E43" text-anchor="start">PPO 学习位置动作</text>
+<text x="69" y="288" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#445F71" text-anchor="start">policy_9999.pt</text>
+<path d="M407 242h20" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="431" y="171" width="355" height="143" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="452" y="210" font-family="DejaVu Sans Mono,monospace" font-size="22" font-weight="700" fill="#007464" text-anchor="start">P3</text>
+<text x="505" y="211" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#007464" text-anchor="start">负载补偿</text>
+<text x="452" y="251" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#142E43" text-anchor="start">冻结 P1，用真实质量训练残差</text>
+<text x="452" y="288" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#445F71" text-anchor="start">payload_flat_env_cfg.py</text>
+<path d="M790 242h20" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="814" y="171" width="355" height="143" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="835" y="210" font-family="DejaVu Sans Mono,monospace" font-size="22" font-weight="700" fill="#142E43" text-anchor="start">P4</text>
+<text x="888" y="211" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#142E43" text-anchor="start">合并双 Actor</text>
+<text x="835" y="251" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#142E43" text-anchor="start">将 P1 和 P3 打包到同一张图</text>
+<text x="835" y="288" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#445F71" text-anchor="start">combined_policy.py</text>
+<path d="M1173 242h20" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="1197" y="171" width="355" height="143" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="1218" y="210" font-family="DejaVu Sans Mono,monospace" font-size="22" font-weight="700" fill="#A84C10" text-anchor="start">P7</text>
+<text x="1271" y="211" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#A84C10" text-anchor="start">独立训练估计器</text>
+<text x="1218" y="251" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#142E43" text-anchor="start">用 P4 采集数据，拟合回归与 GRU</text>
+<text x="1218" y="288" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#445F71" text-anchor="start">scripts/estimation/</text>
+<rect x="48" y="352" width="47" height="36" rx="7" fill="#142E43" stroke="none" stroke-width="2"/>
+<text x="71" y="379" font-family="DejaVu Sans Mono,monospace" font-size="20" font-weight="700" fill="white" text-anchor="middle">02</text>
+<text x="111" y="380" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="27" font-weight="700" fill="#142E43" text-anchor="start">一次运动控制周期</text>
+<text x="370" y="378" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="21" font-weight="400" fill="#445F71" text-anchor="start">P5  原生 MuJoCo</text>
+<path d="M909 371h36" stroke="#245BB2" fill="none" stroke-width="3" stroke-linejoin="round"/>
+<text x="957" y="378" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#245BB2" text-anchor="start">基础动作</text>
+<path d="M1076 371h36" stroke="#007464" fill="none" stroke-width="3" stroke-linejoin="round"/>
+<text x="1124" y="378" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#007464" text-anchor="start">残差动作</text>
+<path d="M1240 371h36" stroke="#A84C10" fill="none" stroke-width="3" stroke-linejoin="round"/>
+<text x="1288" y="378" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#A84C10" text-anchor="start">质量比例</text>
+<path d="M1405 371h36" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" stroke-dasharray="9 7"/>
+<text x="1453" y="378" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#445F71" text-anchor="start">状态反馈</text>
+<rect x="454" y="410" width="448" height="425" rx="18" fill="#E9F0F6" stroke="#ACBFCE" stroke-width="2"/>
+<text x="678" y="445" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="23" font-weight="700" fill="#142E43" text-anchor="middle">P4   合并 ONNX     114 → 52</text>
+<rect x="59" y="464" width="318" height="128" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="218" y="502" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#142E43" text-anchor="middle">本体反馈与速度指令</text>
+<text x="218" y="539" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#445F71" text-anchor="middle">限速指令、反馈与两组历史动作</text>
+<text x="218" y="571" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#445F71" text-anchor="middle">Controller.tick</text>
+<rect x="59" y="667" width="318" height="142" rx="14" fill="#FFFAF1" stroke="#E6BA8E" stroke-width="2"/>
+<text x="218" y="706" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#A84C10" text-anchor="middle">P7   负载估计</text>
+<text x="218" y="744" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="21" font-weight="400" fill="#142E43" text-anchor="middle">静态回归 / GRU / 混合</text>
+<text x="218" y="783" font-family="DejaVu Sans Mono,monospace" font-size="17" font-weight="400" fill="#A84C10" text-anchor="middle">Estimator.standby / moving</text>
+<rect x="482" y="464" width="392" height="132" rx="14" fill="#F4F8FF" stroke="#82A6DE" stroke-width="2"/>
+<text x="678" y="504" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#245BB2" text-anchor="middle">P1   冻结的基础 Actor</text>
+<text x="678" y="541" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">本体观测与上帧基础动作</text>
+<text x="678" y="575" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="22" font-weight="700" fill="#245BB2" text-anchor="middle">87 → 26</text>
+<rect x="482" y="667" width="392" height="132" rx="14" fill="#F1FBF8" stroke="#78BDAE" stroke-width="2"/>
+<text x="678" y="707" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#007464" text-anchor="middle">P3   残差 Actor</text>
+<text x="678" y="744" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">87 + 基础动作 26 + 历史残差 26 + ρ</text>
+<text x="678" y="778" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="22" font-weight="700" fill="#007464" text-anchor="middle">140 → 26</text>
+<path d="M377 528H482" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<circle cx="418" cy="528" r="5.6" fill="#445F71"/>
+<path d="M418 528V709H482" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M218 592V667" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)" stroke-dasharray="9 7"/>
+<text x="237" y="635" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="18" font-weight="400" fill="#445F71" text-anchor="start">反馈与控制历史</text>
+<path d="M678 596V667" stroke="#245BB2" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#b)"/>
+<text x="697" y="638" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="19" font-weight="400" fill="#245BB2" text-anchor="start">基础动作 26 维</text>
+<path d="M377 770H482" stroke="#A84C10" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#o)"/>
+<circle cx="418" cy="770" r="5.6" fill="#A84C10"/>
+<path d="M418 770V876H1125V799" stroke="#A84C10" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#o)"/>
+<rect x="480" y="854" width="588" height="41" rx="0" fill="#F6F9FC" stroke="none" stroke-width="2"/>
+<text x="774" y="882" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="21" font-weight="700" fill="#A84C10" text-anchor="middle">ρ = 策略质量 / 80 kg，同时决定残差输入和前馈幅度</text>
+<rect x="974" y="464" width="302" height="132" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="1125" y="504" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#245BB2" text-anchor="middle">关节位置目标</text>
+<text x="1125" y="543" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">默认角 + 缩放后的动作</text>
+<text x="1125" y="574" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">PD 位置跟踪</text>
+<rect x="974" y="667" width="302" height="132" rx="14" fill="#FFFFFF" stroke="#CDDBE4" stroke-width="2"/>
+<text x="1125" y="707" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#007464" text-anchor="middle">前馈力矩</text>
+<text x="1125" y="746" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">0.5 × ρ × 关节力矩上限</text>
+<text x="1125" y="777" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="middle">× tanh(残差动作)</text>
+<path d="M874 528H974" stroke="#245BB2" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M874 733H974" stroke="#007464" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#t)"/>
+<rect x="1352" y="531" width="200" height="211" rx="17" fill="#142E43" stroke="none" stroke-width="2"/>
+<text x="1452" y="580" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle">PD + 前馈</text>
+<text x="1452" y="618" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="21" font-weight="400" fill="#E2EEF4" text-anchor="middle">统一力矩限幅</text>
+<text x="1452" y="660" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="23" font-weight="700" fill="#FFFFFF" text-anchor="middle">推进物理</text>
+<text x="1452" y="704" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="400" fill="#BBD9ED" text-anchor="middle">Robot.step</text>
+<path d="M1276 528H1314V572H1352" stroke="#245BB2" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1276 733H1314V703H1352" stroke="#007464" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#t)"/>
+<path d="M1452 742V929H26V528H59" stroke="#445F71" fill="none" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)" stroke-dasharray="9 7"/>
+<rect x="402" y="906" width="787" height="42" rx="0" fill="#F6F9FC" stroke="none" stroke-width="2"/>
+<text x="796" y="935" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="21" font-weight="400" fill="#445F71" text-anchor="middle">下一帧反馈     ·     策略 50 Hz     /     PD 200 Hz     /     物理仿真 400 Hz</text>
+<rect x="48" y="963" width="47" height="36" rx="7" fill="#142E43" stroke="none" stroke-width="2"/>
+<text x="71" y="990" font-family="DejaVu Sans Mono,monospace" font-size="20" font-weight="700" fill="white" text-anchor="middle">03</text>
+<text x="111" y="991" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="27" font-weight="700" fill="#142E43" text-anchor="start">部署入口</text>
+<text x="274" y="990" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#445F71" text-anchor="start">共用  state_machine.py  与  policy.py</text>
+<rect x="48" y="1012" width="737" height="103" rx="14" fill="white" stroke="#CDDBE4" stroke-width="2"/>
+<text x="72" y="1053" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="24" font-weight="700" fill="#245BB2" text-anchor="start">P5   Sim2Sim</text>
+<text x="290" y="1053" font-family="DejaVu Sans Mono,monospace" font-size="20" font-weight="400" fill="#445F71" text-anchor="start">deploy/sim2sim/main.py</text>
+<text x="72" y="1091" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="start">仿真配重独立设置，策略支持固定、静态、GRU 和混合模式。</text>
+<rect x="815" y="1012" width="737" height="103" rx="14" fill="white" stroke="#CDDBE4" stroke-width="2"/>
+<text x="839" y="1053" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="24" font-weight="700" fill="#007464" text-anchor="start">P6   Sim2Real</text>
+<text x="1057" y="1053" font-family="DejaVu Sans Mono,monospace" font-size="20" font-weight="400" fill="#445F71" text-anchor="start">deploy/sim2real/main.py</text>
+<text x="839" y="1091" font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,sans-serif" font-size="20" font-weight="400" fill="#142E43" text-anchor="start">自动估重仅支持离线校验和只读影子模式，未接入实机控制。</text>
+</svg>

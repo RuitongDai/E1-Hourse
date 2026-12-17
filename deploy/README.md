@@ -57,13 +57,16 @@
 | `base_velocity`、`gyro` | 机身坐标系线速度和角速度 |
 | `q`、`dq`、`target` | 按策略顺序排列的关节位置、速度、位置目标 |
 | `obs`、`raw_actions` | 网络输入和原始输出，运动模式之外置零 |
-| `joint_names`、`payload_kg` | 关节顺序和本次固定负载 |
+| `joint_names`、`payload_kg` | 关节顺序和本次仿真物理配重 |
+| `estimator`、`estimate_ready` | 模式和质量输入是否可用，固定模式一直可用 |
+| `policy_mass_kg`、`raw_estimate_kg` | 送入策略的质量和滤波前估计值。固定模式或估计未就绪时，原始估计值为 NaN |
+| `feedforward` | 26 维渐入后的前馈指令，单位 N·m |
 
 ## 模型、时序和场景
 
 默认读取 `outputs/policies/2026-12-16_09-44-29/model_8000/`。用 `--policy 目录` 选择其他兼容的 P4 导出包，目录须同时包含 `policy_config.yaml` 和其指定的 ONNX。输出目录由 Git 忽略，换机器时请复制这两个文件或按[项目 README 第 8 节](../README.md#8-p4-双-actor-合并导出)重新导出。
 
-- [策略](common/policy.py) 校验 ONNX 哈希和形状，按配置先裁剪再缩放观测。两段历史均反馈原始输出。质量输入与物理负载使用同一个参数，当前有效范围为 0～80 kg。空载时用 1e-6 kg 的物理质量下限，策略质量输入和前馈力矩均为零。
+- [策略](common/policy.py) 校验 ONNX 哈希和形状，按配置先裁剪再缩放观测。两段历史均反馈原始输出。默认使用物理配重作为策略质量输入，当前有效范围为 0～80 kg。物理空载使用 1e-6 kg 的质量下限。当策略输入为 0 kg 时，前馈力矩为零。
 - [状态机](common/state_machine.py) 与 [手柄](common/gamepad.py) 可独立于 MuJoCo 使用。仿真和真机共用手柄、状态机和策略推理，分别读取控制配置。
 - [MuJoCo 接口](sim2sim/robot.py) 在内存中为训练用的 Payload XML 添加地面和足端接触配对，按负载同步缩放质量和惯量，初始高度为 0.663 m。关节和电机按名称匹配。姿态和角速度取自自由基座。
 - 第 8000 轮的 `params/env.yaml` 设置每个 5 ms 执行器周期包含两个求解子步。因此每 20 ms 推理一次，每 5 ms 用最新反馈重新计算 PD，与前馈力矩相加限幅后保持两个 2.5 ms 子步。
@@ -156,3 +159,50 @@ uv --no-config pip check --python .venv-deploy/bin/python
 - 启动后进入 `IDLE`，此时不写入。反馈时钟均已前进且姿态检查通过后，X 才会开始发送站立指令。A 只在 `STANDBY` 进入 `LOCOMOTION`。Y 请求阻尼，B 退出，Back 在真机端不重置姿态。阻尼可能使机身失去支撑。
 - 默认 `feedforward_verified: false`。非零负载的控制请求会在连接之前被拒绝。待确认前后固件在当前位置模式下的前馈力矩单位、符号、PD 叠加及最终限幅后，才可将该项标记为已验证。空载仍发送位置控制指令。
 - 进入控制后，手柄断开、反馈异常、RPC 失败或退出时，程序会分别尝试向两端发送阻尼。前后 RPC 依次执行，一侧可能已收到命令而另一侧失败。通信中断或进程被强制终止时无法保证退出命令送达。部署前需独立核对固件看门狗和急停行为。离线测试不验证实机承载或载人能力。
+
+## P7 未知负载
+
+P4 合并策略继续使用原来的 114 → 52 接口。先按[项目 README 第 11 节](../README.md#11-p7-未知负载估计)准备估计器，或从训练机复制以下产物，保留相对路径。Git 忽略 `outputs/`，只复制代码时仍可使用原来的 `fixed` 模式。
+
+| 文件 | 使用模式 |
+| --- | --- |
+| `outputs/estimation/static/estimator.yaml` | `static`、`hybrid` |
+| `outputs/estimation/neural/estimator_config.yaml` 和同目录的 `estimator.onnx` | `neural`、`hybrid` |
+
+[估计器配置](configs/estimation.yaml)中的路径相对于配置文件。可用 `--estimation-config 路径` 指定副本。程序会核对策略模型哈希、关节顺序、推理周期、质量范围、特征布局以及神经网络哈希和形状。修改站姿、控制增益、关节零位或载荷安装位置后，应重新标定并评估。
+
+### 仿真操作
+
+```bash
+# 手柄模式。60 kg 是仿真世界中的配重
+.venv-deploy/bin/python -m deploy.sim2sim.main --payload 60 --estimator hybrid --gamepad-debug
+
+# A 方案只在站立时估计。用 neural 可单独测试 B 方案
+.venv-deploy/bin/python -m deploy.sim2sim.main --headless --payload 60 --estimator static \
+  --command 0.4 0 0 --duration 13 --record outputs/sim2sim/static60.npz
+
+# 已知输入错配对照。仿真配重 60 kg，策略以 50 kg 计算
+.venv-deploy/bin/python -m deploy.sim2sim.main --headless --payload 60 --policy-mass 50 \
+  --command 0.4 0 0 --duration 13
+```
+
+1. 按 **X** 站起，进入 `STANDBY` 后继续等待终端显示 `[ESTIMATE] ready`。自动估计需要连续 50 帧约 1 s 的稳定反馈。过早按 **A** 会被忽略，等就绪后再按。无手柄模式会自动等待。
+2. 按 **A** 进入运动。静态模式固定质量，神经网络模式和混合模式每 20 ms 更新一次，滤波系数 0.10，最大变化率 10 kg/s。混合模式将修正范围限制在静态初值上下 10 kg。起步时估计值不超过 3 kg 就按空载锁定，本次行走保持零补偿。小配重可能被判为空载。
+3. 程序假设一次行走中配重不变。重新按 **X**、进入阻尼、重置或退出都会清除估计与历史。重新站稳后再估重。仿真更换实际配重需重新启动。
+
+检查记录时只在 `state == "LOCOMOTION"` 的帧比较 `obs[:, -1]` 与 `policy_mass_kg / 80`。前馈使用同一个比例，起步还要乘动作渐入系数。`--policy-mass` 只允许与固定模式搭配。
+
+### 真机只读影子模式
+
+```bash
+# 离线检查 P4 和 P7 模型，不连接设备
+.venv-deploy/bin/python -m deploy.sim2real.main --validate-policy-only --estimator hybrid
+
+# 以下命令会读取硬件反馈。仅在已核对设备地址、站姿和控制参数时用于记录
+.venv-deploy/bin/python -m deploy.sim2real.main --shadow --estimator static \
+  --duration 10 --log outputs/sim2real/estimate_static.jsonl
+```
+
+自动估计仅允许离线校验与 `--shadow`，不能搭配 `--payload`、单帧 `--read-only` 或 `--control`。不带手柄时，只检查站姿估重。程序假设其他控制器已按同一默认姿态和 PD 参数保持站立，自己不会发出站立命令。反馈不满足静止条件时显示 `WAIT_STAND`。JSONL 中的 `payload_kg` 是策略使用的质量，`raw_estimate_kg` 是滤波前的值，`estimate_ready` 标识估计是否就绪。
+
+使用 `--shadow --gamepad --estimator hybrid` 可以在本地演练状态切换。运动阶段的历史目标角和前馈来自本地推理，无法确认硬件执行了这些指令。影子模式只用于检查数据和接口，不能证明动态估重或载人控制有效。

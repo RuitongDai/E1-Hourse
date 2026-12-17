@@ -23,6 +23,7 @@ class Policy:
         path = directory / spec["onnx"]
         if hashlib.sha256(path.read_bytes()).hexdigest() != spec["onnx_sha256"]:
             raise ValueError(f"ONNX hash differs from policy_config.yaml in {directory}")
+        self.actor_sha256 = spec["onnx_sha256"]
         self.names = tuple(cfg["joint_names"])
         if len(set(self.names)) != 26 or len(self.names) != 26:
             raise ValueError("Expected 26 distinct policy joints")
@@ -51,10 +52,10 @@ class Policy:
         self.position_clip = vector(ctl["position_clip"], 2, "position_clip")
         payload = cfg["payload"]
         maximum = payload["max_mass"]
-        if not (np.isfinite(maximum) and maximum > 0 and 0 <= mass <= maximum):
-            raise ValueError(f"Expected payload in [0, {maximum}] kg")
-        self.mass = float(mass) if mass > 1e-6 else 0.0
-        self.ratio = self.mass / maximum
+        if not np.isfinite(maximum) or maximum <= 0:
+            raise ValueError("Invalid maximum mass")
+        self.max_mass = float(maximum)
+        self.set_mass(mass)
         self.factor = payload["residual_torque_scale"]
         if not 0 <= self.factor <= 1:
             raise ValueError("Invalid residual torque scale")
@@ -116,6 +117,19 @@ class Policy:
         )
         self.reset()
 
+    def set_mass(self, mass):
+        if not 0 <= mass <= self.max_mass:
+            raise ValueError(f"Expected payload in [0, {self.max_mass}] kg")
+        self._mass = float(mass) if mass > 1e-6 else 0.0
+
+    @property
+    def mass(self):
+        return self._mass
+
+    @property
+    def ratio(self):
+        return self._mass / self.max_mass
+
     def reset(self):
         self.history.fill(0)
         self.obs.fill(0)
@@ -138,5 +152,5 @@ class Policy:
         self.history[:] = vector(actions, 52, "actions")
         # Both histories stay raw, including during the startup ramp and at zero mass.
         target = np.clip(self.default_joint_positions + self.action_scale * actions[:26], *self.position_clip)
-        ff = self.ratio * self.factor * self.torque_limits * np.tanh(actions[26:])
+        ff = float(self.obs[-1]) * self.factor * self.torque_limits * np.tanh(actions[26:])
         return target, ff

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from deploy.common.estimation.manager import Estimator, add_options
 from deploy.common.gamepad import Gamepad, GamepadDisconnected, monitor
 from deploy.common.policy import Policy, vector
 from deploy.common.state_machine import Controller, State
@@ -23,7 +24,11 @@ CONTROL = ROOT / "deploy/configs/control.yaml"
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY, help="P4 export directory")
-    parser.add_argument("--payload", type=float, default=0.0, help="Fixed mass in kg (0 to 80)")
+    parser.add_argument("--payload", type=float, default=0.0, help="Simulated physical mass in kg (0 to 80)")
+    add_options(parser)
+    parser.add_argument(
+        "--policy-mass", type=float, help="Override the fixed policy input in kg (simulation only)"
+    )
     parser.add_argument("--config", type=Path, default=CONTROL)
     parser.add_argument(
         "--headless", action="store_true", help="No viewer. Defaults to automatic standing and A"
@@ -46,6 +51,10 @@ def parse_args(argv=None):
     )
     group.add_argument("--pd-only", action="store_true", help="Automatic X, hold STANDBY without A")
     args = parser.parse_args(argv)
+    if args.policy_mass is not None and args.estimator != "fixed":
+        parser.error("--policy-mass is only valid with fixed")
+    if not 0 <= args.payload <= 80:
+        parser.error("Physical payload must be in [0,80] kg")
     if args.duration is not None and not (0 < args.duration < np.inf):
         parser.error("--duration must be positive and finite")
     if args.record and (args.record.suffix != ".npz" or args.record.exists()):
@@ -54,9 +63,11 @@ def parse_args(argv=None):
 
 
 class Simulation:
-    def __init__(self, policy, config):
-        self.controller = Controller(policy, config)
-        self.robot = Robot(policy)
+    def __init__(self, policy, config, actual_mass=None, estimator=None):
+        if estimator is not None and actual_mass is None:
+            raise ValueError("Automatic mode needs a separate simulated load")
+        self.controller = Controller(policy, config, estimator)
+        self.robot = Robot(policy, actual_mass)
         self.steps = 0
         self.policy_steps = 0
         self.min_height = np.inf
@@ -72,10 +83,15 @@ class Simulation:
             print("[STATE] IDLE (reset)")
             return
         feedback = robot.feedback()
+        was_ready = c.ready
         target = c.tick(feedback, request, events)
+        if not was_ready and c.ready:
+            print(f"[ESTIMATE] ready {c.policy.mass:.2f} kg")
+        if previous == State.STANDBY and c.state == State.STANDBY and "start" in events:
+            print("[ESTIMATE] Wait for stable standing and press A again")
         if c.state != previous:
             print(f"[STATE] {c.state.value}")
-        elif "start" in events and c.state != State.LOCOMOTION:
+        elif "start" in events and c.state != State.LOCOMOTION and previous != State.STANDBY:
             print("[GAMEPAD] Press X and wait for STANDBY before pressing A")
         if target is None:
             return
@@ -84,6 +100,10 @@ class Simulation:
             self.records.append(
                 {
                     "time_s": self.steps * c.policy.dt,
+                    "policy_mass_kg": c.policy.mass,
+                    "raw_estimate_kg": c.estimator.raw if c.estimator is not None and c.ready else np.nan,
+                    "estimate_ready": c.ready,
+                    "feedforward": target[1].copy(),
                     "state": c.state.value,
                     "command": c.command.copy(),
                     "base_pose": robot.data.qpos[:7].copy(),
@@ -109,20 +129,21 @@ class Simulation:
                 np.savez_compressed(
                     stream,
                     joint_names=self.controller.policy.names,
-                    payload_kg=self.controller.policy.mass,
+                    payload_kg=self.robot.actual_mass,
+                    estimator=self.controller.estimator.method if self.controller.estimator else "fixed",
                     **columns,
                 )
             print(f"[RECORD] {path} ({len(self.records)} frames)")
 
 
-def run(args, policy, config, index):
-    sim = Simulation(policy, config)
+def run(args, policy, config, index, estimator):
+    sim = Simulation(policy, config, args.payload, estimator)
     c, robot = sim.controller, sim.robot
     automatic = args.headless or args.command is not None or args.pd_only
     requested = vector(args.command or [0, 0, 0], 3, "command")
     duration = args.duration or (12.0 if automatic else np.inf)
     print(
-        f"[MUJOCO] {policy.mass:g} kg | {1 / robot.model.opt.timestep:g} Hz solver | {1 / policy.physics_dt:g} Hz PD | {1 / policy.dt:g} Hz policy"
+        f"[MUJOCO] actual={robot.actual_mass:g} kg | {args.estimator} | {1 / robot.model.opt.timestep:g} Hz solver | {1 / policy.physics_dt:g} Hz PD | {1 / policy.dt:g} Hz policy"
     )
     print("[STATE] IDLE")
     with ExitStack() as stack:
@@ -157,7 +178,7 @@ def run(args, policy, config, index):
                     events = set()
                     if c.state == State.IDLE:
                         events.add("stand")
-                    elif c.state == State.STANDBY and not args.pd_only:
+                    elif c.state == State.STANDBY and c.ready and not args.pd_only:
                         events.add("start")
                     request = requested
                 with viewer.lock() if viewer else nullcontext():
@@ -166,7 +187,7 @@ def run(args, policy, config, index):
                         viewer.cam.lookat[:] = robot.data.qpos[:3]
                     if args.gamepad_debug and (events or frame % 10 == 0):
                         print(
-                            f"[CONTROL] {c.state.value} cmd={c.command.round(3)} v={robot.body_velocity().round(3)}"
+                            f"[CONTROL] {c.state.value} policy_mass={policy.mass:.2f} kg cmd={c.command.round(3)} v={robot.body_velocity().round(3)}"
                         )
                 if viewer:
                     viewer.sync()
@@ -179,7 +200,7 @@ def run(args, policy, config, index):
     z_min = sim.min_height if sim.steps else robot.data.qpos[2]
     print(
         f"[RESULT] state={c.state.value} time={sim.steps * policy.dt:.2f}s policy_steps={sim.policy_steps} "
-        f"xyz={robot.data.qpos[:3].round(3)} min_height={z_min:.3f}m"
+        f"policy_mass={policy.mass:.2f}kg xyz={robot.data.qpos[:3].round(3)} min_height={z_min:.3f}m"
     )
 
 
@@ -197,10 +218,14 @@ def main(argv=None):
         raise ValueError(
             f"Missing {args.policy}/policy_config.yaml. Export P4 or specify --policy DIRECTORY."
         )
-    policy = Policy(args.policy, args.payload)
+    fixed = args.payload if args.policy_mass is None else args.policy_mass
+    policy = Policy(args.policy, fixed if args.estimator == "fixed" else 0.0)
+    estimator = (
+        None if args.estimator == "fixed" else Estimator(policy, args.estimator, args.estimation_config)
+    )
     print(f"[POLICY] {args.policy} | 114 -> 52 | ONNX Runtime CPU")
     if not args.validate_policy_only:
-        run(args, policy, config, index)
+        run(args, policy, config, index, estimator)
 
 
 if __name__ == "__main__":

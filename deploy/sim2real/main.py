@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from deploy.common.estimation.manager import Estimator, add_options
 from deploy.common.gamepad import Gamepad, monitor
 from deploy.common.policy import Policy, vector
 from deploy.common.state_machine import Controller, State
@@ -33,7 +34,8 @@ def parse_args(argv=None):
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--control-config", type=Path, default=CONTROL)
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY, help="P4 export directory")
-    parser.add_argument("--payload", type=float, default=0.0, help="Policy input mass in kg")
+    add_options(parser)
+    parser.add_argument("--payload", type=float, help="Policy input mass in kg")
     parser.add_argument("--duration", type=float, help="Seconds for IMU, shadow or gamepad test")
     parser.add_argument("--gamepad-index", type=int)
     parser.add_argument("--log", type=Path, help="New JSONL file")
@@ -47,6 +49,15 @@ def parse_args(argv=None):
         help="Fixed policy input for read-only or shadow mode",
     )
     args = parser.parse_args(argv)
+    if args.estimator != "fixed":
+        if args.mode not in ("shadow", "validate-policy-only"):
+            parser.error(
+                "Automatic estimation requires --shadow or --validate-policy-only. Motor writes disabled."
+            )
+        if args.payload is not None:
+            parser.error("Do not pass --payload with automatic estimation")
+    if args.payload is None:
+        args.payload = 0.0
     if args.command is not None and args.mode not in ("read-only", "shadow"):
         parser.error("--command requires --read-only or --shadow")
     if args.gamepad and args.mode != "shadow":
@@ -64,6 +75,8 @@ def show(row):
     if "q" not in row:
         print("[IMU]", json.dumps(row, ensure_ascii=False))
         return
+    if "estimator" in row:
+        print(f"[{row['estimator']}] ready={row['estimate_ready']} policy_mass={row['payload_kg']:.2f} kg")
     print(
         f"[{row['state']}] stamps={row['stamps']} cmd={np.round(row['command'], 3)} "
         f"gravity={np.round(row['gravity'], 3)} max_error_rad={row.get('max_error_rad', 0):.3f} "
@@ -91,7 +104,8 @@ def run(args, robot, controller, pad, output, recorder):
         feedback, row = robot.read()
         if policy:
             gyro, gravity, q, dq = feedback
-            row.update(payload_kg=policy.mass)
+            estimator = controller.estimator
+            was_ready = controller.ready
             if pad:
                 previous = controller.state
                 gated = filter_events(events, row["advanced"], gravity, previous != State.IDLE)
@@ -102,8 +116,27 @@ def run(args, robot, controller, pad, output, recorder):
                 if previous != controller.state:
                     print(f"[STATE] {controller.state.value}")
             else:
-                targets = policy.infer(gyro, gravity, fixed, q, dq)
-                row.update(state="INFERENCE", command=fixed.tolist())
+                # Without a gamepad only observe standing. The home target is assumed, never issued.
+                if estimator is not None:
+                    if row["advanced"]:
+                        estimator.standby(feedback)
+                    else:
+                        estimator.reset()
+                    policy.set_mass(estimator.kg)
+                if controller.ready:
+                    targets = policy.infer(gyro, gravity, fixed, q, dq)
+                    row.update(state="INFERENCE", command=fixed.tolist())
+                else:
+                    targets = None
+                    policy.reset()
+                    row.update(state="WAIT_STAND", command=[0.0, 0.0, 0.0])
+            row.update(payload_kg=policy.mass)
+            if estimator is not None:
+                row.update(
+                    estimator=estimator.method, estimate_ready=controller.ready, raw_estimate_kg=estimator.raw
+                )
+                if not was_ready and controller.ready:
+                    print(f"[ESTIMATE] ready {policy.mass:.2f} kg")
             if targets is not None:
                 preview(robot, row, *targets)
                 if output is not None:
@@ -145,7 +178,13 @@ def main(argv=None):
     policy = controller = None
     if args.mode != "monitor-imu":
         policy = Policy(args.policy, args.payload)
-        controller = Controller(policy, cfg)
+        estimator = None
+        if args.estimator != "fixed":
+            estimator = Estimator(policy, args.estimator, args.estimation_config)
+            print(
+                "[ESTIMATE] Preview only. Assumes home PD at rest. Shadow targets and feedforward are hypothetical."
+            )
+        controller = Controller(policy, cfg, estimator)
         print(f"[POLICY] {args.policy} | 114 -> 52 | {policy.mass:g} kg | {1 / policy.dt:g} Hz")
     if args.mode == "validate-policy-only":
         return

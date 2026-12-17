@@ -247,3 +247,15 @@ def test_damping_on_feedback_loss(monkeypatch, rig):
         app.main([*args, "--control"])
     for leg in (front, rear):
         assert len(leg.writes) == 2 and not any(leg.writes[-1].kp)
+
+
+@pytest.mark.skipif(
+    not Path("outputs/estimation/static/estimator.yaml").exists(), reason="Requires P7 calibration"
+)
+def test_stationary_shadow_waits_without_writes(rig, tmp_path):
+    args, front, rear = rig
+    log = tmp_path / "shadow_static.jsonl"
+    app.main([*args, "--shadow", "--estimator", "static", "--duration", ".1", "--log", str(log)])
+    rows = [json.loads(s) for s in log.read_text().splitlines()]
+    assert rows and all(row["state"] == "WAIT_STAND" and not row["estimate_ready"] for row in rows)
+    assert not front.writes and not rear.writes

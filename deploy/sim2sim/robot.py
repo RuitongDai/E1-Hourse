@@ -54,9 +54,13 @@ def build_scene(mass, dt):
 
 
 class Robot:
-    def __init__(self, policy: Policy):
+    def __init__(self, policy: Policy, actual_mass=None):
         self.policy = policy
-        m = self.model = build_scene(policy.mass, policy.physics_dt)
+        self.stiffness = policy.stiffness.copy()
+        self.actual_mass = policy.mass if actual_mass is None else float(actual_mass)
+        if not 0 <= self.actual_mass <= policy.max_mass:
+            raise ValueError("Invalid physical payload")
+        m = self.model = build_scene(self.actual_mass, policy.physics_dt)
         self.base = m.body("quadruped_base").id
         if (
             (m.nq, m.nv, m.nu) != (33, 32, 26)
@@ -110,7 +114,7 @@ class Robot:
         for _ in range(p.decimation):
             tau = -p.damping * d.qvel[self.dq_idx]
             if not damping:
-                tau += p.stiffness * (target - self.q) + feedforward
+                tau += self.stiffness * (target - self.q) + feedforward
             d.ctrl[self.motor_idx] = np.clip(tau, -p.torque_limits, p.torque_limits)
             mj.mj_step(self.model, d, nstep=SUBSTEPS)
         mj.mj_forward(self.model, d)

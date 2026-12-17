@@ -2,6 +2,8 @@
 
 本项目用 Isaac Lab 和 RSL-RL PPO 训练 26 关节 E1 四足机器人的速度跟踪策略。Flat 和 Rough 共用空载模型 `E1_Quadruped.xml`，保留基座以外的机体质量随机化，关闭额外负载和负载课程。当前模型初始高度为 0.663 m，历史训练 `e1_quadruped_flat/2026-12-09_14-38-04` 的初始高度为 0.676 m。独立的 Payload 任务用该次训练导出的策略做负载补偿实验，见第 6 节。
 
+[![E1 负载控制架构图，展示双 Actor 训练、质量估计、力矩控制与部署入口](docs/e1-architecture.png)](docs/e1-architecture.svg)
+
 | 地形 | 任务 ID | 训练目录 | 默认迭代次数 |
 | --- | --- | --- | --- |
 | 平地 | `RobotLab-Isaac-Velocity-Flat-E1-Quadruped` | `logs/rsl_rl/e1_quadruped_flat/` | 10000 |
@@ -391,7 +393,7 @@ uv run --no-project --with numpy --with onnxruntime python scripts/export/benchm
 
 ## 9. P5 原生 MuJoCo Sim2Sim
 
-使用独立部署环境和第 8 节合并模型。`--payload` 同时设置仿真刚性负载和策略输入，默认 0 kg。首次安装、手柄测试、状态切换和记录格式见 [deploy/README.md](deploy/README.md)。
+使用独立部署环境和第 8 节合并模型。默认固定模式下，`--payload` 同时设置仿真刚性负载和策略输入，默认为 0 kg。未知负载模式见第 11 节。首次安装、手柄测试、状态切换和记录格式见 [deploy/README.md](deploy/README.md)。
 
 ```bash
 # 桌面与手柄模式。按 X，等 STANDBY 后按 A，Y 进入阻尼，Back 重置，B 退出
@@ -420,3 +422,77 @@ uv --no-config pip install --python .venv-deploy/bin/python -r deploy/requiremen
 ```
 
 默认只读。`--shadow` 可用实机反馈连续推理并保存 JSONL。只有明确选择 `--control` 才能发送命令。当前非零负载控制默认关闭，固件前馈行为和实际控制时序仍需验证。
+
+## 11. P7 未知负载估计
+
+P7 沿用 P4 的两个冻结 Actor。策略仍然接收 114 维观测，最后一维为质量除以 80。同一帧的这个值也用于前馈力矩缩放。估计器在策略外部运行，原始策略文件不变。打开自动估计后，`--payload` 只用于设置仿真配重和记录真值。
+
+### 11.1 先跑一次闭环
+
+在仓库根目录运行。已有 P4 和 P7 产物时可直接执行。去掉 `--headless` 可以打开窗口，使用手柄和影子模式见 [部署说明](deploy/README.md#p7-未知负载)。
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2sim.main --headless --payload 60 \
+  --estimator hybrid --command 0.4 0 0 --duration 13
+```
+
+| `--estimator` | 站立阶段 | 运动阶段 |
+| --- | --- | --- |
+| `fixed` 默认 | 使用 `--payload`，可用 `--policy-mass` 单独指定策略质量 | 固定，用于已知质量或错配对照 |
+| `static` 方案 A | 50 帧稳定站姿做回归 | 保持起步时的估计值 |
+| `neural` 方案 B | 在 50 帧稳定站姿的最后 25 帧运行 GRU | 每步使用最近 25 帧更新 |
+| `hybrid` | 方案 A 初始化 | 方案 B 修正，限制在初值上下 10 kg 内 |
+
+[特征](deploy/common/estimation/features.py) 每帧 139 维，按策略关节顺序拼接角速度、投影重力、限速后指令、关节位置和速度、上一步目标角、当前角减上一步目标角、上一步前馈。目标角和前馈都取渐入后的值。真实质量和人为设置的策略质量单独保存在数据文件中。GRU 输入为 `[1,25,139]`，包含 0.5 s 的历史。ONNX 内含标准化和归一化质量输出。
+
+### 11.2 从数据到部署模型
+
+[采集与实验脚本](scripts/estimation/) 使用原生 MuJoCo 和 ONNX Runtime。训练环境负责[回归与神经网络](source/e1_hourse/payload_estimation/)、导出和绘图。采集、训练、导出和评估要求**新的输出目录**。本机已完成下列实验，重新跑时请用 `--output` 指定新目录并相应更改 `--dataset`、`--checkpoint` 和[估计器配置](deploy/configs/estimation.yaml)。新环境从第 8、9 节准备 P4 模型与部署依赖。
+
+```bash
+SIM=.venv-deploy/bin/python
+PY=.venv/bin/python
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+
+# 运动数据包含静态段，A 和 B 可共用同一批回合
+$SIM -m scripts.estimation.collect_data --episodes 360 --duration 5
+$PY -m scripts.estimation.fit_static
+$PY -m scripts.estimation.train_estimator --epochs 30
+$PY -m scripts.estimation.export_estimator
+
+# 可选对照，训练和部署都屏蔽前馈特征
+$PY -m scripts.estimation.train_estimator --no-ff --output logs/estimation/gru/no_ff
+$PY -m scripts.estimation.export_estimator --checkpoint logs/estimation/gru/no_ff/best.pt \
+  --output outputs/estimation/neural_no_ff
+```
+
+- `outputs/estimation/datasets/dynamic_v1/` 按完整回合分为训练、验证、测试三组，本次分别为 288、36、36 个回合。每个回合先保持站姿 80 帧，丢弃最初 30 帧，再执行最多 5 s 的随机指令。跌倒时截断。采集随机化了刚度、摩擦、阻尼、传感器偏置与噪声，并让策略输入质量与真实配重有偏差。只做静态回归时可用 `--mode static` 并给拟合脚本传 `--dataset outputs/estimation/datasets/static_v1`。
+- `outputs/estimation/static/` 包含四膝平均跟踪误差、26 关节误差岭回归、多信号岭回归三种模型。按验证集 MAE 选出的 `estimator.yaml` 使用四膝平均误差。测试集每回合一个估计，MAE 为 2.23 kg。
+- `logs/estimation/gru/v1/` 保存训练参数、逐轮指标、最佳和末轮权重。第 29 轮验证集 MAE 最低。测试集 1,656 个重叠窗口 MAE 为 1.23 kg，其中 1,476 个运动窗口为 1.20 kg。屏蔽前馈后运动窗口 MAE 为 3.37 kg。窗口之间有重叠，不能当成独立回合统计。
+- `outputs/estimation/neural/` 保存 `estimator.onnx`、配置和数值验证报告。导出时用部署解释器对比 32 组输入的 PyTorch 与 ONNX Runtime 输出。单独实验无前馈版本时，复制配置文件并将 `neural` 指向 `neural_no_ff/estimator_config.yaml`。
+
+### 11.3 质量敏感性与闭环对照
+
+```bash
+SIM=.venv-deploy/bin/python
+OUT=outputs/estimation
+$SIM -m scripts.estimation.evaluate_sensitivity
+$SIM -m scripts.estimation.evaluate_closed_loop
+$SIM -m scripts.estimation.evaluate_closed_loop --seeds 1 2 3 --output "$OUT/perturbed"
+$SIM -m scripts.estimation.evaluate_closed_loop --seeds 13 24 --output "$OUT/stiffness"
+$SIM -m scripts.estimation.evaluate_closed_loop --seeds 0 13 24 --command 0 0 0.5 --output "$OUT/turn"
+.venv/bin/python -m scripts.estimation.plot_results "$OUT"/{sensitivity,closed_loop,perturbed,stiffness,turn}
+```
+
+默认物理配重为 0～80 kg，每 10 kg 一档。每次先站立 2 s、待机 1.4 s，再执行 10 s 的 0.4 m/s 直行，包含指令限速和动作渐入。种子 0 使用标称参数，正数种子按相同随机数给各方法施加关节零偏和刚度变化。可用 `--payloads 0 40 80` 缩小实验。敏感性脚本支持 `--errors -10 -5 0 5 10`，跳过超出 0～80 kg 的输入。
+
+各目录下的 `results.csv` 保留每次试验的状态、质量误差、机身速度跟踪、姿态角速度、机身高度和世界坐标位移。机身高度降到 0.40 m 或直立方向投影降到 0.5 时标记跌倒。绘图脚本生成 `comparison.png` 和 `summary.json`，均值只统计跑满的回合。下表为各组回合的平均质量绝对误差，完成数包括真实质量对照 `oracle`。
+
+| 场景 | 静态 A | GRU B | 混合 | 完成数 |
+| --- | ---: | ---: | ---: | ---: |
+| 标称直行 | 0.31 kg | 0.49 kg | 0.45 kg | 36/36 |
+| 直行，种子 1、2、3 | 0.58 kg | 0.55 kg | 0.54 kg | 108/108 |
+| 直行，刚度约 +4.7% 和 −4.2%，种子 13、24 | 2.59 kg | 0.86 kg | 0.85 kg | 72/72 |
+| 原地转向 0.5 rad/s，种子 0、13、24 | 1.83 kg | 2.28 kg | 2.12 kg | 108/108 |
+
+独立的 9×9 固定输入错配实验跑满 67/81 组，14 组跌倒均出现在低估至少 40 kg 的组合。这个观察只适用于本次工况。标称直行中，60 kg 的真实质量对照在 10 s 后也有约 1.03 m 横向偏移。估重准确度、直线运动质量和实际承载能力需要分别验证。所有数据来自固定刚性配重的仿真，尚未验证真人运动或真机估重。
