@@ -182,6 +182,13 @@ class ObservationsCfg:
             clip=(-100.0, 100.0),
             scale=1.0,
         )
+        gait_clock = ObsTerm(
+            func=mdp.gait_clock,
+            params={
+                "command_name": "base_velocity",
+            },
+            scale=1.0,
+        )
         height_scan = ObsTerm(
             func=mdp.height_scan,
             params={"sensor_cfg": SceneEntityCfg("height_scanner")},
@@ -235,6 +242,13 @@ class ObservationsCfg:
         actions = ObsTerm(
             func=mdp.last_action,
             clip=(-100.0, 100.0),
+            scale=1.0,
+        )
+        gait_clock = ObsTerm(
+            func=mdp.gait_clock,
+            params={
+                "command_name": "base_velocity",
+            },
             scale=1.0,
         )
         height_scan = ObsTerm(
@@ -552,6 +566,20 @@ class RewardsCfg:
             "synced_feet_pair_names": (("", ""), ("", "")),
             "asset_cfg": SceneEntityCfg("robot"),
             "sensor_cfg": SceneEntityCfg("contact_forces"),
+        },
+    )
+
+    periodic_gait = RewTerm(
+        func=mdp.periodic_gait_reward,
+        weight=0.0,
+        params={
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg(
+                "contact_forces",
+                body_names="",
+                preserve_order=True,
+            ),
+            "straight_scale": 0.3,
         },
     )
 

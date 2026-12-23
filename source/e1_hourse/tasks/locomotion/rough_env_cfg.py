@@ -89,7 +89,7 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.ang_vel_xy_l2.weight = -0.05
         self.rewards.flat_orientation_l2.weight = -2.0
         self.rewards.base_height_l2.weight = 0
-        self.rewards.base_height_l2.params["target_height"] = 0.676
+        self.rewards.base_height_l2.params["target_height"] = 0.658
         self.rewards.base_height_l2.params["asset_cfg"].body_names = [self.base_link_name]
         self.rewards.body_lin_acc_l2.weight = 0
         self.rewards.body_lin_acc_l2.params["asset_cfg"].body_names = [self.base_link_name]
@@ -103,7 +103,7 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.joint_vel_limits.weight = 0
         self.rewards.joint_power.weight = -1e-5
         self.rewards.stand_still.weight = -2.0
-        self.rewards.joint_pos_penalty.weight = -0.30
+        self.rewards.joint_pos_penalty.weight = -0.15
         self.rewards.joint_mirror.weight = 0.0
         self.rewards.joint_mirror.params["mirror_joints"] = [
             ["FR_(hip|thigh|calf).*", "RL_(hip|thigh|calf).*"],
@@ -117,13 +117,13 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         self.rewards.create_joint_deviation_l1_rewterm(
             "joint_deviation_hip_yaw",
-            -0.2,
+            -0.1,
             [r"(?:front|rear)_(?:left|right)_hip_yaw_joint"],
         )
 
         self.rewards.create_joint_deviation_l1_rewterm(
             "joint_deviation_ankle_roll",
-            -0.2,
+            -0.1,
             [r"(?:front|rear)_(?:left|right)_ankle_roll_joint"],
         )
 
@@ -141,7 +141,7 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.track_ang_vel_z_exp.weight = 1.5
 
         # Others
-        self.rewards.feet_air_time.weight = 0.5
+        self.rewards.feet_air_time.weight = 0.0
         self.rewards.feet_air_time.params["threshold"] = 0.15
         self.rewards.feet_air_time.params["sensor_cfg"].body_names = [self.foot_link_name]
         self.rewards.feet_contact.weight = 0
@@ -162,6 +162,19 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.feet_gait.weight = 0
         self.rewards.feet_gait.params["synced_feet_pair_names"] = (("FL_ankle_roll_link", "RR_ankle_roll_link"),
                                                                      ("FR_ankle_roll_link", "RL_ankle_roll_link"),)
+        self.rewards.periodic_gait.weight = 0.6
+        self.rewards.periodic_gait.params[
+            "sensor_cfg"
+        ].body_names = [
+            "front_left_ankle_roll_link",
+            "front_right_ankle_roll_link",
+            "rear_left_ankle_roll_link",
+            "rear_right_ankle_roll_link",
+        ]
+
+        self.rewards.periodic_gait.params[
+            "straight_scale"
+        ] = 0.3
         self.rewards.upward.weight = 0.0
         # 鼓励至少三足支撑
         self.rewards.feet_support.weight = -0.5
@@ -195,6 +208,7 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.curriculum.command_levels_ang_vel = None
 
         # ------------------------------Commands------------------------------
-        self.commands.base_velocity.ranges.lin_vel_x = (-1.0, 1.0)
-        self.commands.base_velocity.ranges.lin_vel_y = (-1.0, 1.0)
-        self.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
+        self.commands.base_velocity.rel_heading_envs = 0.5
+        self.commands.base_velocity.ranges.lin_vel_x = (-0.6, 1.0)
+        self.commands.base_velocity.ranges.lin_vel_y = (-0.5, 0.5)
+        self.commands.base_velocity.ranges.ang_vel_z = (-0.5, 0.5)
