@@ -21,8 +21,8 @@ class FrozenNominalPolicy:
 
     @torch.no_grad()
     def compute(self, observation):
-        if observation.shape != (self.current.shape[0], 87):
-            raise ValueError(f"Expected [N, 87] nominal input, got {observation.shape}")
+        if observation.shape != (self.current.shape[0], 89):
+            raise ValueError(f"Expected [N, 89] nominal input, got {observation.shape}")
         action = self.actor(observation)
         if action.shape != self.current.shape:
             raise ValueError(f"Expected [N, 26] nominal output, got {action.shape}")

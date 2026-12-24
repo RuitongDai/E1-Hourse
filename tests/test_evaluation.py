@@ -60,7 +60,7 @@ def test_empty_metrics_and_result_protection(tmp_path):
 def test_offline_evaluation(tmp_path):
     from rsl_rl.modules import MLP
 
-    actor = MLP(140, 26, [256, 128, 64])
+    actor = MLP(142, 26, [256, 128, 64])
     state = {"mlp." + k: v for k, v in actor.state_dict().items()}
     state["distribution.std_param"] = torch.ones(26)
     checkpoint = tmp_path / "model.pt"

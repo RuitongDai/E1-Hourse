@@ -1,4 +1,4 @@
-"""Log P3 policy outputs during collection without changing PPO updates."""
+"""Log P2 policy outputs during collection without changing PPO updates."""
 
 import torch
 from rsl_rl.algorithms import PPO

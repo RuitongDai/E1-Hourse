@@ -184,9 +184,7 @@ class ObservationsCfg:
         )
         gait_clock = ObsTerm(
             func=mdp.gait_clock,
-            params={
-                "command_name": "base_velocity",
-            },
+            params={"command_name": "base_velocity", **mdp.CLOCK_PARAMS},
             scale=1.0,
         )
         height_scan = ObsTerm(
@@ -246,9 +244,7 @@ class ObservationsCfg:
         )
         gait_clock = ObsTerm(
             func=mdp.gait_clock,
-            params={
-                "command_name": "base_velocity",
-            },
+            params={"command_name": "base_velocity", **mdp.CLOCK_PARAMS},
             scale=1.0,
         )
         height_scan = ObsTerm(

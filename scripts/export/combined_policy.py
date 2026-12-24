@@ -1,4 +1,4 @@
-"""Deterministic P1 + P3 inference. All history belongs to the caller."""
+"""Deterministic P1 + P2 inference. All history belongs to the caller."""
 
 import hashlib
 from pathlib import Path
@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 NOMINAL = (Path(__file__).resolve().parents[2] /
-           "source/e1_hourse/assets/E1_Quadruped/policies/nominal/policy_9999.pt")
+           "source/e1_hourse/assets/E1_Quadruped/policies/walk/policy_9999.pt")
 
 
 def sha256(path):
@@ -16,7 +16,7 @@ def sha256(path):
 
 
 class CombinedPolicy(nn.Module):
-    """114 already preprocessed inputs to 52 raw actions, in policy joint order."""
+    """116 already preprocessed inputs to 52 raw actions, in policy joint order."""
 
     def __init__(self, nominal, payload):
         super().__init__()
@@ -24,10 +24,10 @@ class CombinedPolicy(nn.Module):
         self.payload = payload
 
     def forward(self, obs):
-        base_obs = obs[:, :87]
+        base_obs = obs[:, :89]
         base = self.nominal(base_obs)
-        # The last 27 columns are previous *raw* P3 action, then normalized mass.
-        payload = self.payload(torch.cat((base_obs, base, obs[:, 87:]), dim=1))
+        # The last 27 columns are previous *raw* P2 action, then normalized mass.
+        payload = self.payload(torch.cat((base_obs, base, obs[:, 89:]), dim=1))
         return torch.cat((base, payload), dim=1)
 
 
@@ -52,9 +52,9 @@ def load_models(checkpoint, nominal_path, cfg):
         if sha256(path) != source[key]:
             raise ValueError(f"Source hash mismatch: {path}")
     nominal = torch.jit.load(str(nominal_path), map_location="cpu").eval()
-    base = mlp(nominal.state_dict(), 87, [512, 256, 128])
+    base = mlp(nominal.state_dict(), 89, [512, 256, 128])
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    payload = mlp(state["actor_state_dict"], 140, source["payload_hidden_dims"])
+    payload = mlp(state["actor_state_dict"], 142, source["payload_hidden_dims"])
     return CombinedPolicy(base, payload).eval(), nominal
 
 

@@ -16,19 +16,26 @@ PHASE_OFFSETS = (0.0, 0.5, 0.75, 0.25)
 LIN_VEL_THRESHOLD = 0.1
 ANG_VEL_THRESHOLD = 0.1
 
+# Persist these in the observation term so exports use the training run's clock.
+CLOCK_PARAMS = dict(frequency=GAIT_FREQUENCY, linear_threshold=LIN_VEL_THRESHOLD,
+                    angular_threshold=ANG_VEL_THRESHOLD)
+
+
 def get_gait_phase(
-    env: ManagerBasedRLEnv,
+    env: ManagerBasedRLEnv, frequency: float = GAIT_FREQUENCY,
 ) -> torch.Tensor:
     phase = (
         env.episode_length_buf.float()
         * env.step_dt
-        * GAIT_FREQUENCY
+        * frequency
     ) % 1.0
     return phase
 
 def is_moving(
     env: ManagerBasedRLEnv,
     command_name: str,
+    linear_threshold: float = LIN_VEL_THRESHOLD,
+    angular_threshold: float = ANG_VEL_THRESHOLD,
 ) -> torch.Tensor:
     command = env.command_manager.get_command(
         command_name
@@ -39,8 +46,8 @@ def is_moving(
     )
     ang_vel = torch.abs(command[:, 2])
     moving = (
-        (lin_vel > LIN_VEL_THRESHOLD)
-        | (ang_vel > ANG_VEL_THRESHOLD)
+        (lin_vel > linear_threshold)
+        | (ang_vel > angular_threshold)
     )
 
     return moving
@@ -48,9 +55,12 @@ def is_moving(
 def gait_clock(
     env: ManagerBasedRLEnv,
     command_name: str,
+    linear_threshold: float = LIN_VEL_THRESHOLD,
+    angular_threshold: float = ANG_VEL_THRESHOLD,
+    frequency: float = GAIT_FREQUENCY,
 ) -> torch.Tensor:
-    phase = get_gait_phase(env)
-    moving = is_moving(env, command_name)
+    phase = get_gait_phase(env, frequency)
+    moving = is_moving(env, command_name, linear_threshold, angular_threshold)
     sin_phase = torch.sin(
         2 * math.pi * phase
     )

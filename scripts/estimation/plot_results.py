@@ -1,4 +1,4 @@
-"""Plot P7 closed-loop or fixed-input sensitivity results from one experiment directory."""
+"""Plot P3 closed-loop or fixed-input sensitivity results from one experiment directory."""
 
 import argparse
 import csv

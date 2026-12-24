@@ -1,4 +1,4 @@
-"""Episode-level splits and strictly causal windows for P7."""
+"""Episode-level splits and strictly causal windows for P3."""
 
 import json
 from pathlib import Path

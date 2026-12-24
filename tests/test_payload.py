@@ -1,4 +1,4 @@
-"""P3 contract tests. Set E1_NEWTON_TEST=1 for a CPU MJWarp integration test."""
+"""P2 contract tests. Set E1_NEWTON_TEST=1 for a CPU MJWarp integration test."""
 
 import os
 import re
@@ -94,7 +94,7 @@ def test_frozen_export():
     assert len(graph.initializer) == 8
     for param in graph.initializer:
         assert torch.equal(policy.actor.state_dict()[param.name], torch.tensor(onnx.numpy_helper.to_array(param)))
-    obs = torch.randn(8, 87, generator=torch.Generator().manual_seed(7), requires_grad=True)
+    obs = torch.randn(8, 89, generator=torch.Generator().manual_seed(7), requires_grad=True)
     policy.compute(obs)
     reference = ReferenceEvaluator(model).run(None, {graph.input[0].name: obs[:1].detach().numpy()})[0]
     torch.testing.assert_close(policy.current[:1], torch.from_numpy(reference), rtol=1e-4, atol=2e-5)
@@ -141,11 +141,15 @@ def test_curriculum_windows():
     assert fixed(env, slice(None), **params) == 40.0
 
 
-@pytest.mark.skipif(os.getenv("E1_NEWTON_TEST") != "1", reason="Requires Isaac Lab ground assets and MJCF importer")
+@pytest.mark.skipif(os.getenv("E1_NEWTON_TEST") != "1", reason="Requires Newton and MJCF importer")
 def test_newton_payload_rollout():
     import gymnasium as gym
 
     cfg, _ = config("env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[20.0,20.0]")
+    from scripts.evaluation.recorder import LocalPlane
+
+    cfg.scene.terrain.class_type = LocalPlane
+    cfg.scene.sky_light = cfg.scene.terrain.visual_material = None
     cfg.sim.device = "cpu"
     cfg.sim.physics.use_cuda_graph = False
     cfg.sim.visualizers = []
@@ -157,18 +161,20 @@ def test_newton_payload_rollout():
         obs, _ = env.reset()
         term = env.action_manager.get_term("joint_pos")
         robot = env.scene["robot"]
-        assert obs["policy"].shape == (3, 140) and obs["critic"].shape == (3, 148)
+        assert obs["policy"].shape == (3, 142) and obs["critic"].shape == (3, 150)
         assert not robot.data.joint_stiffness.torch.any()
         torch.testing.assert_close(term.mass_ratio, torch.full((3, 1), 0.25))
-        assert not obs["policy"][:, 61:87].any() and not obs["policy"][:, 113:139].any()
+        assert not obs["policy"][:, 61:87].any() and not obs["policy"][:, 115:141].any()
         torch.testing.assert_close(env.observation_manager.compute()["policy"], obs["policy"])
-        base = term.nominal.actor(obs["policy"][:, :87])
-        torch.testing.assert_close(obs["policy"][:, 87:113], base)
+        torch.testing.assert_close(obs["policy"][:, 87:89], obs["critic"][:, 90:92])
+        torch.testing.assert_close(obs["policy"][:, 87:89], mdp.gait_clock(env, "base_velocity"))
+        base = term.nominal.actor(obs["policy"][:, :89])
+        torch.testing.assert_close(obs["policy"][:, 89:115], base)
         actions = torch.ones(3, 26)
         obs, reward, _, _, _ = env.step(actions)
         assert torch.isfinite(reward).all()
         torch.testing.assert_close(obs["policy"][:, 61:87], base.clamp(-100, 100))
-        torch.testing.assert_close(obs["policy"][:, 113:139], actions)
+        torch.testing.assert_close(obs["policy"][:, 115:141], actions)
         torch.testing.assert_close(term.residual_torque, 0.125 * term.torque_limits * actions.tanh())
         torch.testing.assert_close(term.applied_torque, term.requested_torque.clamp(-term.torque_limits, term.torque_limits))
         assert mdp.residual_torque_rate_l2(env).min() > 0
@@ -178,7 +184,7 @@ def test_newton_payload_rollout():
         env.episode_length_buf[1] = env.max_episode_length - 1
         obs, _, _, timeout, _ = env.step(actions)
         assert timeout.tolist() == [False, True, False]
-        assert not obs["policy"][1, 61:87].any() and not obs["policy"][1, 113:].any()
+        assert not obs["policy"][1, 61:87].any() and not obs["policy"][1, 115:].any()
         assert obs["policy"][0, -1] == 0.25
         assert not mdp.residual_torque_rate_l2(env).any()
         env.step(actions)

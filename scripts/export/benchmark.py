@@ -34,16 +34,16 @@ def benchmark(model, nominal, payload, runs=1000, warmup=100):
         raise ValueError("Expected a positive run count and nonnegative warmup")
     combined, engine = session(model)
     p1, _ = session(nominal)
-    p3, _ = session(payload)
+    p2, _ = session(payload)
 
     def serial(obs):
-        base = p1(obs[:, :87])
-        inputs = np.concatenate((obs[:, :87], base, obs[:, 87:]), axis=1)
-        return np.concatenate((base, p3(inputs)), axis=1)
+        base = p1(obs[:, :89])
+        inputs = np.concatenate((obs[:, :89], base, obs[:, 89:]), axis=1)
+        return np.concatenate((base, p2(inputs)), axis=1)
 
     rng = np.random.default_rng(42)
-    inputs = rng.normal(0, 0.3, (64, 1, 114)).astype(np.float32)
-    inputs[:, :, 113] = np.linspace(0, 1, len(inputs))[:, None]
+    inputs = rng.normal(0, 0.3, (64, 1, 116)).astype(np.float32)
+    inputs[:, :, -1] = np.linspace(0, 1, len(inputs))[:, None]
     output = np.vstack([combined(x) for x in inputs])
     reference = np.vstack([serial(x) for x in inputs])
     if not np.isfinite(output).all() or output.shape != (64, 52):

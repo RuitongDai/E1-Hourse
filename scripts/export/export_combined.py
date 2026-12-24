@@ -25,7 +25,7 @@ def write_onnx(model, width, path):
     onnx.checker.check_model(graph, full_check=True)
     if any(t.data_location == onnx.TensorProto.EXTERNAL for t in graph.graph.initializer):
         raise ValueError("ONNX weights must be embedded")
-    for ports, size in [(graph.graph.input, width), (graph.graph.output, 52 if width == 114 else 26)]:
+    for ports, size in [(graph.graph.input, width), (graph.graph.output, 52 if width == 116 else 26)]:
         tensor = ports[0].type.tensor_type
         shape = [d.dim_value for d in tensor.shape.dim]
         if len(ports) != 1 or tensor.elem_type != onnx.TensorProto.FLOAT or shape != [1, size]:
@@ -36,7 +36,7 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
     checkpoint = checkpoint.resolve()
     nominal = nominal.resolve()
     if not checkpoint.stem.startswith("model_") or not checkpoint.stem[6:].isdigit():
-        raise ValueError("Pass a P3 training checkpoint named model_N.pt, not an exported actor")
+        raise ValueError("Pass a P2 training checkpoint named model_N.pt, not an exported actor")
     dest = output or Path("outputs/policies") / checkpoint.parent.name / checkpoint.stem
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise FileExistsError(f"Choose a new --output directory to preserve {dest}")
@@ -51,7 +51,7 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
         stage.mkdir()
         graph = stage / (stem + ".onnx")
         jit = stage / (stem + ".pt")
-        write_onnx(model, 114, graph)
+        write_onnx(model, 116, graph)
         torch.jit.script(model).save(str(jit))
         cfg["policy"].update(onnx=graph.name, torchscript=jit.name, onnx_sha256=sha256(graph),
                              torchscript_sha256=sha256(jit))
@@ -65,8 +65,8 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
         if benchmark:
             base = work / "nominal.onnx"
             payload = work / "payload.onnx"
-            write_onnx(model.nominal, 87, base)
-            write_onnx(model.payload, 140, payload)
+            write_onnx(model.nominal, 89, base)
+            write_onnx(model.payload, 142, payload)
             python = runtime_python.absolute() if runtime_python else sys.executable
             subprocess.run([str(python), str(Path(__file__).resolve().with_name("benchmark.py")),
                             "--model", str(graph), "--nominal", str(base), "--payload", str(payload)],
@@ -78,7 +78,7 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", type=Path, required=True, help="P3 model_N.pt alongside params/")
+    parser.add_argument("--checkpoint", type=Path, required=True, help="P2 model_N.pt alongside params/")
     parser.add_argument("--nominal", type=Path, default=NOMINAL)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify", action="store_true")

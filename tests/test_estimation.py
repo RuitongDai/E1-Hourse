@@ -1,4 +1,4 @@
-"""P7 training pipeline without a simulator."""
+"""P3 training pipeline without a simulator."""
 
 import json
 

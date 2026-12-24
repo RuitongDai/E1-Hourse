@@ -15,7 +15,7 @@ else:
     from metrics import read_csv
 
 COLORS = {"nominal": "#ba502d", "residual": "#007b83"}
-LABELS = {"nominal": "P1 only", "residual": "P1 + P3"}
+LABELS = {"nominal": "P1 only", "residual": "P1 + P2"}
 INK = "#172d40"
 CHARTS = {
     "success_rate": ("First-episode outcomes", "survival_rate", "Survived (%)", "success_rate", "Task success (%)"),

@@ -78,6 +78,6 @@ class PayloadResidualAction(JointPositionAction):
 class PayloadResidualActionCfg(JointPositionActionCfg):
     class_type: type = PayloadResidualAction
     nominal_policy_path: str = str(NOMINAL_POLICY_PATH)
-    nominal_policy_sha256: str = "b595586cad87b01d9ae1e4100ae5f5d04baa36e69a91dad16733a929cdd3a302"
+    nominal_policy_sha256: str = "8c15bad5ea65126744fabcd23a144849789ee69135db17e2e19fb21adac45466"
     max_payload_mass: float = 80.0
     residual_torque_scale: float = 0.5

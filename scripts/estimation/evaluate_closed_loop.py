@@ -1,4 +1,4 @@
-"""Compare the same P4 actor and command under different payload information in native MuJoCo."""
+"""Compare the same combined policy and command under different payload information in native MuJoCo."""
 
 import argparse
 import csv
@@ -119,6 +119,7 @@ def main(sensitivity=False):
     if any(not 0 <= k <= 80 for k in masses):
         ap.error("Mass must be in [0,80]")
     policy = Policy(args.policy, 0)
+    Controller(policy, cfg).check_command(np.asarray(args.command))
     methods = ["fixed"] if sensitivity else args.methods
     estimators = {
         m: Estimator(policy, m, args.estimation_config)

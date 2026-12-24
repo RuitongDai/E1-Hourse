@@ -1,4 +1,4 @@
-"""Compare the packaged ONNX and TorchScript against separate deterministic P1/P3 actors."""
+"""Compare the packaged ONNX and TorchScript against separate deterministic P1/P2 actors."""
 
 import argparse
 import json
@@ -26,7 +26,7 @@ def compare(stats, name, result, ref):
         raise ValueError(f"{name}: expected 52 finite FP32 values")
     np.testing.assert_allclose(result, ref, rtol=RTOL, atol=ATOL, equal_nan=False, err_msg=name)
     error = np.abs(result - ref)
-    for label, part in (("p1", error[:, :26]), ("p3", error[:, 26:])):
+    for label, part in (("p1", error[:, :26]), ("p2", error[:, 26:])):
         key = f"{name}_{label}_max_abs"
         stats[key] = max(stats.get(key, 0.), float(np.max(part)))
 
@@ -53,20 +53,20 @@ def verify_package(directory, checkpoint=None, nominal=None, frames=1000):
         elif value != cfg[section]:
             raise ValueError(f"Configuration mismatch: {section}")
     model, p1 = load_models(checkpoint, nominal, cfg)
-    p3 = model.payload
+    p2 = model.payload
     # If play already exported the standalone actor, use it as a second independent reference.
     original = checkpoint.parent / "exported" / checkpoint.name.replace("model_", "policy_", 1)
     if original.is_file():
         standalone = torch.jit.load(str(original), map_location="cpu").eval()
-        for name, value in p3.state_dict().items():
+        for name, value in p2.state_dict().items():
             if not torch.equal(standalone.state_dict()["mlp." + name], value):
-                raise ValueError(f"Stale P3 export: {original}")
-        p3 = standalone
+                raise ValueError(f"Stale P2 export: {original}")
+        p2 = standalone
 
     def reference(x):
         obs = torch.from_numpy(x)
-        base = p1(obs[:, :87])
-        payload = p3(torch.cat([obs[:, :87], base, obs[:, 87:113], obs[:, 113:114]], dim=1))
+        base = p1(obs[:, :89])
+        payload = p2(torch.cat([obs[:, :89], base, obs[:, 89:115], obs[:, 115:116]], dim=1))
         return torch.cat((base, payload), dim=1).numpy()
 
     infer, engine = session(graph)
@@ -77,18 +77,20 @@ def verify_package(directory, checkpoint=None, nominal=None, frames=1000):
     rng = np.random.default_rng(7)
     stats = {}
     for _ in range(32):
-        x = rng.normal(0., 0.4, (1, 114)).astype(np.float32)
+        x = rng.normal(0., 0.4, (1, 116)).astype(np.float32)
         x[:, 3:6] = [0., 0., -1.]
+        angle = rng.uniform(0, 2 * np.pi)
+        x[0, 87:89] = np.sin(angle), np.cos(angle)
         invariant = {}
         for kg in loads:
-            x[:, 113] = kg / max_mass
+            x[:, -1] = kg / max_mass
             ref = reference(x)
             for name, run in runners.items():
                 result = run(x)
                 compare(stats, name + "_single", result, ref)
                 base = result[:, :26]
                 np.testing.assert_allclose(base, invariant.setdefault(name, base.copy()), atol=ATOL, rtol=RTOL)
-                target, residual = postprocess(result, x[:, 113:], cfg)
+                target, residual = postprocess(result, x[:, -1:], cfg)
                 if not np.isfinite(target).all() or not np.isfinite(residual).all():
                     raise ValueError("Invalid control targets")
                 if kg == 0 and residual.any():
@@ -97,22 +99,24 @@ def verify_package(directory, checkpoint=None, nominal=None, frames=1000):
     # Drive each engine with its own history. The sensor stream is synthetic, not a dynamics rollout.
     histories = {name: np.zeros((1, 52), dtype=np.float32) for name in ("reference", *runners)}
     obs = cfg["observation"]["last_nominal_action"]
-    x = np.zeros((1, 114), dtype=np.float32)
+    x = np.zeros((1, 116), dtype=np.float32)
     x[0, 5] = -1
     x[0, 6] = 0.4
     for t in range(frames):
+        angle = 2 * np.pi * t * cfg["control"]["policy_dt"] * cfg["gait_clock"]["frequency"]
+        x[0, 87:89] = np.sin(angle), np.cos(angle)
         x[0, 9:61] = 0.05 * np.sin(0.12 * t + np.arange(52))
-        x[0, 113] = loads[t * len(loads) // frames] / max_mass
+        x[0, -1] = loads[t * len(loads) // frames] / max_mass
         for name, run in (("reference", reference), *runners.items()):
             history = histories[name]
             x[:, 61:87] = np.clip(history[:, :26], *obs["clip"]) * obs["scale"]
-            x[:, 87:113] = history[:, 26:]
+            x[:, 89:115] = history[:, 26:]
             histories[name] = run(x)
             if name != "reference":
                 compare(stats, name + "_sequence", histories[name], histories["reference"])
     report = dict(passed=True, backend=engine, atol=ATOL, rtol=RTOL, seed=7, synthetic_frames=frames,
                   fixed_mass_kg=loads.tolist(), single_frame_cases=32 * len(loads),
-                  p1_mass_invariant=True, zero_mass_gate=True, standalone_p3=original.is_file(),
+                  p1_mass_invariant=True, zero_mass_gate=True, standalone_p2=original.is_file(),
                   onnx_sha256=policy["onnx_sha256"], errors=stats)
     (directory / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

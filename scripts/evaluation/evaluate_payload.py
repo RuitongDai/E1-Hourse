@@ -1,4 +1,4 @@
-"""Evaluate paired P1-only / P1 + P3 first episodes in headless Newton MJWarp."""
+"""Evaluate paired P1-only / P1 + P2 first episodes in headless Newton MJWarp."""
 
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ MOTIONS = [(vx, 0., 0.) for vx in (0., 0.3, 0.4, 0.8, -0.4)] + [
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    p.add_argument("--checkpoint", type=Path, required=True, help="P3 model_N.pt training checkpoint")
+    p.add_argument("--checkpoint", type=Path, required=True, help="P2 model_N.pt training checkpoint")
     p.add_argument("--output", type=Path, help="New or empty directory for this run")
     p.add_argument("--resume", action="store_true", help="Reuse completed pairs from an interrupted run")
     p.add_argument("--plot", action="store_true", help="Also generate figures after the simulation closes")
@@ -53,8 +53,8 @@ def parse_args(argv=None):
         p.error("Positive, finite duration and thresholds required")
     if a.duration < 0.02 or not math.isclose(a.duration * 50, round(a.duration * 50)):
         p.error("Duration must be a multiple of 0.02 s")
-    if not all(abs(x) <= 1 for x in (a.vx, a.vy, a.yaw)) or 0 < math.hypot(a.vx, a.vy) <= 0.2:
-        p.error("Use commands in [-1,1]. The task zeros planar speeds in (0,0.2] m/s")
+    if not (-0.6 <= a.vx <= 1 and abs(a.vy) <= 0.5 and abs(a.yaw) <= 0.5) or 0 < math.hypot(a.vx, a.vy) <= 0.2:
+        p.error("Use vx in [-0.6,1], vy and yaw in [-0.5,0.5]. The task zeros planar speeds in (0,0.2] m/s")
     a.commands = MOTIONS if a.suite else [(a.vx, a.vy, a.yaw)]
     a.checkpoint = a.checkpoint.resolve()
     a.output = a.output or Path("outputs/evaluation") / a.checkpoint.parent.name / a.checkpoint.stem
@@ -70,11 +70,13 @@ def load_actor(checkpoint, cfg, device):
     from rsl_rl.modules import MLP
 
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)["actor_state_dict"]
-    actor = MLP(140, 26, cfg.hidden_dims, activation=cfg.activation)
+    if state["mlp.0.weight"].shape[1] != 142:
+        raise ValueError("Expected a 142-input Walk residual checkpoint. Train stage 2 with the new gait clock.")
+    actor = MLP(142, 26, cfg.hidden_dims, activation=cfg.activation)
     weights = {k.removeprefix("mlp."): v for k, v in state.items() if k != "distribution.std_param"}
     actor.load_state_dict(weights, strict=True)
     if cfg.obs_normalization or not all(torch.isfinite(w).all() for w in actor.parameters()):
-        raise ValueError("Expected a finite P3 MLP without observation normalization")
+        raise ValueError("Expected a finite P2 MLP without observation normalization")
     return actor.eval().to(device)
 
 
@@ -89,6 +91,16 @@ def setup(a):
         import recorder
 
     cfg, agent = resolve_task_config(TASK, "rsl_rl_cfg_entry_point", overrides=["physics=newton_mjwarp"])
+    # A different frozen gait can have the same width but invalidate the paired comparison.
+    snapshot = a.checkpoint.parent / "params" / "env.yaml"
+    if snapshot.is_file():
+        saved = yaml.load(snapshot.read_text(), Loader=yaml.BaseLoader)
+        if saved["actions"]["joint_pos"]["nominal_policy_sha256"] != cfg.actions.joint_pos.nominal_policy_sha256:
+            raise ValueError("P2 checkpoint was trained with a different P1 SHA-256")
+        clock = saved["observations"]["policy"]["payload"]["params"]["nominal"]["gait_clock"]["params"]
+        current = cfg.observations.policy.payload.params["nominal"].gait_clock.params
+        if clock != {name: str(value) for name, value in current.items()}:
+            raise ValueError("P2 training and evaluation gait clocks differ")
     cfg.seed = a.seeds[0]
     cfg.scene.num_envs = a.num_envs
     cfg.sim.device = a.device

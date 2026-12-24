@@ -37,17 +37,17 @@ def training_config(checkpoint, nominal):
     actor = agent["actor"]
     if (actor["class_name"] != "MLPModel" or actor["activation"] != "elu"
             or actor["obs_normalization"] or agent["clip_actions"] is not None):
-        raise ValueError("Expected the unnormalized P3 ELU actor with raw, unclipped actions")
+        raise ValueError("Expected the unnormalized P2 ELU actor with raw, unclipped actions")
     action = env["actions"]["joint_pos"]
     if not action["class_type"].endswith(":PayloadResidualAction"):
-        raise ValueError("Expected the E1 P3 residual torque task")
+        raise ValueError("Expected the E1 P2 residual torque task")
     names = action["joint_names"]
     if not (len(set(names)) == len(names) == 26 and action["preserve_order"] and action["use_default_offset"]):
         raise ValueError("Expected 26 ordered joints and default position offsets")
     if sha256(nominal) != action["nominal_policy_sha256"]:
         raise ValueError("P1 SHA-256 differs from the frozen actor used for this run")
     group = env["observations"]["policy"]["payload"]["params"]["nominal"]
-    expected = ["base_ang_vel", "projected_gravity", "velocity_commands", "joint_pos", "joint_vel", "actions"]
+    expected = ["base_ang_vel", "projected_gravity", "velocity_commands", "joint_pos", "joint_vel", "actions", "gait_clock"]
     if [k for k, v in group.items() if isinstance(v, dict) and "func" in v] != expected:
         raise ValueError("Unexpected P1 observation order")
     for key in ("joint_pos", "joint_vel"):
@@ -69,13 +69,20 @@ def training_config(checkpoint, nominal):
         raise ValueError("Invalid payload normalization or compensation scale")
     observation = {}
     start = 0
-    for name, width in zip(expected, (3, 3, 3, 26, 26, 26), strict=True):
+    for name, width in zip(expected, (3, 3, 3, 26, 26, 26, 2), strict=True):
         term = group[name]
         label = "last_nominal_action" if name == "actions" else name
         observation[label] = dict(indices=[start, start + width], scale=term["scale"], clip=term["clip"])
         start += width
-    observation["last_payload_action"] = dict(indices=[87, 113], scale=1., clip=None)
-    observation["mass_ratio"] = dict(indices=[113, 114], scale=1. / mass, clip=[0., mass])
+    clock = group["gait_clock"]["params"]
+    if clock != env["observations"]["critic"]["gait_clock"]["params"] or clock["command_name"] != "base_velocity":
+        raise ValueError("Actor and critic gait clock settings must match")
+    if not (0 < clock["frequency"] < math.inf and 0 <= clock["linear_threshold"] < math.inf
+            and 0 <= clock["angular_threshold"] < math.inf):
+        raise ValueError("Invalid gait clock frequency or thresholds")
+    ranges = env["commands"]["base_velocity"]["ranges"]
+    observation["last_payload_action"] = dict(indices=[start, start + 26], scale=1., clip=None)
+    observation["mass_ratio"] = dict(indices=[start + 26, start + 27], scale=1. / mass, clip=[0., mass])
     dt = env["sim"]["dt"]
     decimation = env["decimation"]
     return {
@@ -85,16 +92,19 @@ def training_config(checkpoint, nominal):
             "payload_hidden_dims": actor["hidden_dims"],
         },
         "policy": {
-            "dtype": "float32", "input_name": "obs", "input_shape": [1, 114],
+            "dtype": "float32", "input_name": "obs", "input_shape": [1, start + 27],
             "output_name": "actions", "output_shape": [1, 52], "index_convention": "[start, stop)",
             "outputs": {"nominal_raw": [0, 26], "payload_raw": [26, 52]},
             "history": "Zero both histories on reset. Feed back raw actions after each policy step.",
         },
         "observation": observation,
+        "gait_clock": {k: clock[k] for k in ("frequency", "linear_threshold", "angular_threshold")},
+        "command_ranges": [ranges[k] for k in ("lin_vel_x", "lin_vel_y", "ang_vel_z")],
         "preprocessing": {
             "order": "clip then scale, outside ONNX", "velocity_commands": ["vx_mps", "vy_mps", "yaw_radps"],
             "joint_pos": "q - default_joint_positions (rad)", "joint_vel": "dq - default_joint_velocities (rad/s)",
             "base_ang_vel": "body frame (rad/s)", "projected_gravity": "unit gravity in body frame",
+            "gait_clock": "sin, cos of 2*pi*step*policy_dt*frequency. Mask at rest. Advance every inference.",
             "mass_ratio": "payload_link mass in kg, use zero at or below 1e-6 kg",
         },
         "control": {

@@ -7,7 +7,7 @@ from . import ASSETS_DIR
 from .e1_quadruped import E1_QUADRUPED_CFG
 
 _ROOT = ASSETS_DIR / "E1_Quadruped"
-NOMINAL_POLICY_PATH = _ROOT / "policies/nominal/policy_9999.pt"
+NOMINAL_POLICY_PATH = _ROOT / "policies/walk/policy_9999.pt"
 
 # Keep both the explicit model clip and the solver limit in joint units.
 E1_QUADRUPED_PAYLOAD_CFG = replace(

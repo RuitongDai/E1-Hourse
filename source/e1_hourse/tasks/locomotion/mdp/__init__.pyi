@@ -64,6 +64,7 @@ __all__ = [
     "wheel_vel_penalty",
     "wheel_vel_penalty_without_cmd",
     "feet_support_penalty",
+    "CLOCK_PARAMS",
     "gait_clock",
     "periodic_gait_reward",
 ]
@@ -127,4 +128,4 @@ from .payload_rewards import (
     residual_torque_rate_l2,
     torque_saturation_l2,
 )
-from .gait_clock import gait_clock, periodic_gait_reward
+from .gait_clock import CLOCK_PARAMS, gait_clock, periodic_gait_reward

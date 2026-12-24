@@ -1,4 +1,4 @@
-"""P3 flat terrain, frozen E1 gait and mass-conditioned residual effort."""
+"""P2 flat terrain, frozen E1 gait and mass-conditioned residual effort."""
 
 from isaaclab.managers import CurriculumTermCfg, EventTermCfg, ObservationGroupCfg, SceneEntityCfg
 from isaaclab.managers import ObservationTermCfg as ObsTerm

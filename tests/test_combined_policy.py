@@ -1,4 +1,4 @@
-"""Offline P4 checks, with no training logs or simulator required."""
+"""Offline combined policy checks, with no training logs or simulator required."""
 
 import json
 
@@ -29,7 +29,7 @@ def checkpoint(tmp_path):
     path = tmp_path / "model_42.pt"
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(42)
-        actor = MLP(140, 26, agent.actor.hidden_dims)
+        actor = MLP(142, 26, agent.actor.hidden_dims)
     state = {"mlp." + name: p for name, p in actor.state_dict().items()}
     state["distribution.std_param"] = torch.ones(26)
     torch.save({"actor_state_dict": state, "iter": 42}, path)
@@ -39,21 +39,21 @@ def checkpoint(tmp_path):
 def test_input_layout():
     class Base(torch.nn.Module):
         def forward(self, x):
-            assert x.shape == (1, 87)
-            return x[:, 61:] * 2
+            assert x.shape == (1, 89)
+            return x[:, 61:87] * 2
 
     class Residual(torch.nn.Module):
         def forward(self, x):
-            torch.testing.assert_close(x[:, :87], obs[:, :87])
-            torch.testing.assert_close(x[:, 87:113], 2 * obs[:, 61:87])
-            torch.testing.assert_close(x[:, 113:139], obs[:, 87:113])
-            torch.testing.assert_close(x[:, 139:], obs[:, 113:])
-            return x[:, 113:139] - 5
+            torch.testing.assert_close(x[:, :89], obs[:, :89])
+            torch.testing.assert_close(x[:, 89:115], 2 * obs[:, 61:87])
+            torch.testing.assert_close(x[:, 115:141], obs[:, 89:115])
+            torch.testing.assert_close(x[:, 141:], obs[:, 115:])
+            return x[:, 115:141] - 5
 
-    obs = torch.arange(114, dtype=torch.float32).unsqueeze(0)
+    obs = torch.arange(116, dtype=torch.float32).unsqueeze(0)
     output = CombinedPolicy(Base(), Residual())(obs)
     torch.testing.assert_close(output[:, :26], 2 * obs[:, 61:87])
-    torch.testing.assert_close(output[:, 26:], obs[:, 87:113] - 5)
+    torch.testing.assert_close(output[:, 26:], obs[:, 89:115] - 5)
 
 
 def test_metadata_and_mass_gate(checkpoint):
@@ -61,7 +61,11 @@ def test_metadata_and_mass_gate(checkpoint):
     assert cfg["joint_names"][4] == "front_right_ankle_pitch_joint"
     assert cfg["torque_limits"][4] == 36
     assert cfg["control"]["policy_dt"] == 0.02 and cfg["control"]["physics_dt"] == 0.005
-    assert cfg["observation"]["last_payload_action"]["indices"] == [87, 113]
+    assert cfg["observation"]["last_payload_action"]["indices"] == [89, 115]
+    assert cfg["gait_clock"] == dict(frequency=1.5, linear_threshold=0.1, angular_threshold=0.1)
+    assert cfg["command_ranges"] == [[-0.6, 1.0], [-0.5, 0.5], [-0.5, 0.5]]
+    assert cfg["observation"]["gait_clock"]["indices"] == [87, 89]
+    assert cfg["observation"]["mass_ratio"]["indices"] == [115, 116]
     assert cfg["observation"]["mass_ratio"]["scale"] == 1/80
     actions = np.ones((1, 52), dtype=np.float32)
     target, empty = postprocess(actions, 0., cfg)
