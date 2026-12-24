@@ -1,0 +1,12 @@
+position_mode: 1
+sdk_order: [mhpL, mhrL, mhyL, mkpL, mapL, marL, mhpR, mhrR, mhyR, mkpR, mapR, marR, mwr]
+front:
+  address: 192.168.254.101:50051
+  policy_indices: [6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 24]
+  inverted_joints: [mwr]
+  joint_offsets_rad: {}
+rear:
+  address: 192.168.254.100:50051
+  policy_indices: [18, 19, 20, 21, 22, 23, 12, 13, 14, 15, 16, 17, 25]
+  inverted_joints: [mwr]
+  joint_offsets_rad: {}
