@@ -30,7 +30,7 @@ def expand(mapping, names):
     return values
 
 
-def training_config(checkpoint, nominal):
+def training_config(checkpoint, nominal, residual_type=None):
     params = checkpoint.parent / "params"
     agent = yaml.load((params / "agent.yaml").read_text(), Loader=RunLoader)
     env = yaml.load((params / "env.yaml").read_text(), Loader=RunLoader)
@@ -39,8 +39,15 @@ def training_config(checkpoint, nominal):
             or actor["obs_normalization"] or agent["clip_actions"] is not None):
         raise ValueError("Expected the unnormalized P2 ELU actor with raw, unclipped actions")
     action = env["actions"]["joint_pos"]
-    if not action["class_type"].endswith(":PayloadResidualAction"):
-        raise ValueError("Expected the E1 P2 residual torque task")
+    class_type = action["class_type"]
+    if class_type.endswith(":PayloadResidualAction"):
+        actual_residual_type = "torque"
+    elif class_type.endswith(":PayloadPositionResidualAction"):
+        actual_residual_type = "position"
+    else:
+        raise ValueError("Expected the E1 P2 torque or position residual task")
+    if residual_type is not None and residual_type != actual_residual_type:
+        raise ValueError(f"Expected the E1 P2 {residual_type} residual task, got {actual_residual_type}")
     names = action["joint_names"]
     if not (len(set(names)) == len(names) == 26 and action["preserve_order"] and action["use_default_offset"]):
         raise ValueError("Expected 26 ordered joints and default position offsets")
@@ -64,7 +71,8 @@ def training_config(checkpoint, nominal):
     if any(not math.isfinite(x) or x <= 0 for x in limits):
         raise ValueError("Invalid torque limits")
     mass = action["max_payload_mass"]
-    factor = action["residual_torque_scale"]
+    factor_key = "residual_torque_scale" if actual_residual_type == "torque" else "residual_position_scale"
+    factor = action[factor_key]
     if not (math.isfinite(mass) and mass > 0 and 0 <= factor <= 1):
         raise ValueError("Invalid payload normalization or compensation scale")
     observation = {}
@@ -110,12 +118,22 @@ def training_config(checkpoint, nominal):
         "control": {
             "policy_dt": dt * decimation, "physics_dt": dt, "decimation": decimation,
             "position_clip": action["clip"][".*"], "pd_and_torque_clipping": "external",
-            "target_rad": "clip(default_joint_positions + nominal_raw * action_scale, position_clip)",
-            "feedforward_nm": "mass_ratio * residual_torque_scale * torque_limits * tanh(payload_raw)",
+            "target_rad": (
+                "clip(default_joint_positions + nominal_raw * action_scale, position_clip)"
+                if actual_residual_type == "torque"
+                else "clip(nominal_target + mass_ratio * residual_position_scale * tanh(payload_raw), position_clip)"
+            ),
+            "feedforward_nm": (
+                "mass_ratio * residual_torque_scale * torque_limits * tanh(payload_raw)"
+                if actual_residual_type == "torque" else "zero"
+            ),
             "velocity_target_radps": 0.0,
             "limits_source": "simulation",
         },
-        "payload": {"max_mass": mass, "residual_torque_scale": factor},
+        "payload": {
+            "max_mass": mass,
+            ("residual_torque_scale" if actual_residual_type == "torque" else "residual_position_scale"): factor,
+        },
         "joint_names": names,
         "default_joint_positions": expand(robot["init_state"]["joint_pos"], names),
         "default_joint_velocities": expand(robot["init_state"]["joint_vel"], names),

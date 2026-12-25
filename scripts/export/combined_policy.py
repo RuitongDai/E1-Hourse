@@ -67,3 +67,15 @@ def postprocess(actions, mass_ratio, cfg):
     ratio = np.clip(np.asarray(mass_ratio, dtype=np.float32), 0, 1)
     residual = ratio * cfg["payload"]["residual_torque_scale"] * limits * np.tanh(actions[..., 26:])
     return target, residual
+
+
+def postprocess_position(actions, mass_ratio, cfg):
+    """Convert raw P1 plus position-residual actions into a PD target."""
+    scale = np.asarray(cfg["action_scale"], dtype=np.float32)
+    default = np.asarray(cfg["default_joint_positions"], dtype=np.float32)
+    ratio = np.clip(np.asarray(mass_ratio, dtype=np.float32), 0, 1)
+    residual = ratio * cfg["payload"]["residual_position_scale"] * np.tanh(actions[..., 26:])
+    target = default + actions[..., :26] * scale + residual
+    target = np.clip(target, *cfg["control"]["position_clip"])
+    feedforward = np.zeros_like(target, dtype=np.float32)
+    return target, feedforward

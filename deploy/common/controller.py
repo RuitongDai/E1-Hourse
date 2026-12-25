@@ -35,3 +35,11 @@ def postprocess(policy, actions, ratio):
     q = np.clip(policy.default_joint_positions + policy.action_scale * actions[:26], *policy.position_clip)
     ff = ratio * policy.factor * policy.torque_limits * np.tanh(actions[26:])
     return Targets(vector(q, 26, "position target"), vector(ff, 26, "feedforward"))
+
+
+def postprocess_position(policy, actions, ratio):
+    """Convert nominal plus mass-gated position residual actions into a PD target."""
+    q = policy.default_joint_positions + policy.action_scale * actions[:26]
+    residual = ratio * policy.factor * np.tanh(actions[26:])
+    q = np.clip(q + residual, *policy.position_clip)
+    return Targets(vector(q, 26, "position target"), np.zeros(26, dtype=np.float64))

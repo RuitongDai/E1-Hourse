@@ -2,10 +2,17 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import yaml
+
+# Keep direct `python scripts/estimation/collect_data.py` execution equivalent
+# to `python -m scripts.estimation.collect_data` from the repository root.
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from deploy.common.estimation.features import features, signature
 from deploy.common.policy import Policy
@@ -89,9 +96,9 @@ def main():
         ap.error(
             "Expected at least 10 episodes, gain jitter in [0,1), duration in [0.5,60] s and nonnegative seed"
         )
+    policy = Policy(args.policy, 0)
     root = args.output or Path("outputs/estimation/datasets") / (args.mode + "_v1")
     root.mkdir(parents=True, exist_ok=False)
-    policy = Policy(args.policy, 0)
     config = yaml.safe_load(CONTROL.read_text())
     meta = {
         "signature": signature(policy),

@@ -1,395 +1,482 @@
 # E1-Hourse
 
-E1 四足机器人负载控制项目。使用 Isaac Lab、RSL-RL PPO、MuJoCo 和 DroidUp SDK，训练基础运动 Actor、负载残差 Actor，并在部署时用负载估计器提供质量输入。
+E1 四足机器马负载运动项目。项目使用 Isaac Lab 和 RSL-RL PPO 训练基础步态与负载残差策略，使用 MuJoCo 完成 Sim2Sim，使用独立 DroidUp SDK 完成 Sim2Real。
 
 ![E1 负载控制架构](docs/e1-architecture.png)
 
 ## 项目流程
 
-| 阶段 | 作用 | 输出 |
+| 阶段 | 作用 | 主要输出 |
 | --- | --- | --- |
-| P1 Locomotion | 空载四拍 Walk 基础运动 | 26 维关节位置动作 |
-| P2 Payload Residual | 冻结 P1，学习负载动力学补偿 | 26 维残差输出 |
-| P3 Payload Estimation | 根据反馈和历史控制量估计质量 | GRU 历史估计器 |
-| Deploy | 合并推理并接入仿真或实机 | 目标位置和残差前馈力矩 |
+| P1 Locomotion | 学习空载四拍 Walk 和全方向运动 | 冻结的 nominal Actor |
+| P2 Torque Residual | 冻结 P1，学习负载力矩残差 | 负载力矩残差 Actor |
+| P2 Position Residual | 冻结 P1，学习负载位置残差 | 负载位置残差 Actor |
+| P3 Payload Estimation | 从历史反馈和控制量估计负载质量 | GRU 估计器 |
+| Deploy | 合并推理并运行 Sim2Sim 或 Sim2Real | 目标位置和可选前馈力矩 |
 
-部署时，基础 Actor 负责运动，残差 Actor 根据质量输入输出补偿力矩。当前 Walk 部署统一使用带 Gait Clock 的 116 -> 52 接口。
+P1 和 P2 合并后使用 116 → 52 的接口。前 26 维是 P1 原始动作，后 26 维是 P2 原始动作。导出包中的 `policy_config.yaml` 保存 `residual_type`，部署端会自动识别位置残差或力矩残差。
 
-[算法与代码说明](docs/algorithm.md) · [评估与历史结果](docs/evaluation.md) · [部署实现](deploy/README.md)
+位置残差模式发送最终目标关节位置，前馈力矩为零。力矩残差模式发送 P1 目标位置和 P2 前馈力矩。
 
-## 1. 环境配置
+项目说明见 [算法与代码](docs/algorithm.md) 和 [评估记录](docs/evaluation.md)。部署代码位于 `deploy/`，部署说明统一维护在本文件中。
 
-项目需要同级 Isaac Lab 目录。
+## 1. 目录结构
 
-~~~text
-/home/dai/dog/
-├── IsaacLab/
-└── E1-Hourse/
-~~~
+```text
+source/e1_hourse/                 Isaac Lab 任务、资产和冻结 P1
+scripts/evaluation/               P2 固定负载评估
+scripts/export/                   P1 + P2 合并导出和验证
+scripts/estimation/               P3 数据采集、GRU 训练和导出
+deploy/common/                    观测、推理、手柄、状态机和估计器
+deploy/sim2sim/                   MuJoCo 部署
+deploy/sim2real/                  DroidUp 实机部署
+deploy/configs/                   机器人、控制和估计器配置
+deploy/sdk/                       独立 DroidUp SDK
+outputs/policies/                 力矩残差导出包
+outputs/policies_position/        位置残差导出包
+outputs/estimation/               GRU 数据、模型和部署配置
+```
 
-训练环境使用 Python 3.12，部署环境使用独立的 Python 3.13。
+## 2. 环境配置
 
-### 1.1 Isaac Lab 训练环境
+项目需要和 IsaacLab 放在同级目录。
 
-~~~bash
+```text
+/home/dai/dog/IsaacLab/
+/home/dai/dog/E1-Hourse/
+```
+
+训练环境使用 Python 3.12，部署环境使用 Python 3.13。两个环境分开使用。训练时激活 `.venv`，Sim2Sim 和 Sim2Real 时激活 `.venv-deploy`。
+
+### 2.1 训练环境
+
+```bash
 cd /home/dai/dog/E1-Hourse
+```
+
+```bash
 uv sync --locked --extra importers
-uv run --locked --extra importers isaaclab list_envs --keyword E1-Quadruped
-uv run --locked --extra importers pytest -q
-~~~
+```
 
-Isaac Lab 地面和材质资源需要本地缓存或可访问的资源服务。
+训练任务命令使用 `uv run --locked --extra importers isaaclab ...`。P3 脚本使用训练环境的 Python，建议先执行：
 
-### 1.2 部署环境
+```bash
+source .venv/bin/activate
+```
 
-~~~bash
+检查环境：
+
+```bash
+which python
+```
+
+应该指向 `/home/dai/dog/E1-Hourse/.venv/bin/python`。
+
+### 2.2 部署环境
+
+```bash
 uv venv --no-project --python 3.13 .venv-deploy
-uv --no-config pip install --python .venv-deploy/bin/python \
-  -r deploy/requirements-real.txt pytest
-uv --no-config pip check --python .venv-deploy/bin/python
+```
+
+```bash
+uv --no-config pip install --python .venv-deploy/bin/python -r deploy/requirements-real.txt pytest
+```
+
+检查部署环境：
+
+```bash
 .venv-deploy/bin/python -m pytest -q deploy/tests
-~~~
+```
 
-只使用 Sim2Sim 时可以安装 deploy/requirements.txt。独立 DroidUp SDK 位于 deploy/sdk。
-
-## 2. 训练变量
-
-~~~bash
-P1_RUN=2026-12-23_10-26-33
-P1_ITER=9999
-P2_RUN=你的P2训练时间戳
-P2_ITER=9999
-
-P1_CKPT=logs/rsl_rl/e1_quadruped_flat/$P1_RUN/model_$P1_ITER.pt
-P2_DIR=logs/rsl_rl/e1_quadruped_payload_flat/$P2_RUN
-P2_CKPT=$P2_DIR/model_$P2_ITER.pt
-POLICY=outputs/policies/$P2_RUN/model_$P2_ITER
-EST=outputs/estimation/$P2_RUN/model_$P2_ITER
-~~~
-
-P1 冻结导出文件位于 source/e1_hourse/assets/E1_Quadruped/policies/walk。更换 P1 后，需要同步冻结文件，重新训练 P2，并重新训练 P3。
+不要在 `.venv-deploy` 中运行 IsaacLab 训练。`uv run` 默认使用项目 `.venv`，它会忽略已经激活的 `.venv-deploy`。部署命令直接使用 `.venv-deploy/bin/python`。
 
 ## 3. P1 基础运动策略
 
-P1 学习空载机器人的全方向运动和四拍 Walk。Flat Actor 使用 89 维观测，其中包含两维 Gait Clock。P2 使用 Flat P1。
+P1 学习空载机器人的四拍 Walk、前进、后退、侧移和转身。当前 Walk 观测包含 Gait Clock，Actor 输入为 89 维，输出为 26 维关节动作。
 
-### 3.1 Flat Train
+### 3.1 Flat 训练
 
-~~~bash
+```bash
 uv run --locked --extra importers isaaclab train \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --num_envs 4096 --max_iterations 10000 \
+  --num_envs 4096 \
+  --max_iterations 10000 \
   --viz none physics=newton_mjwarp
-~~~
+```
 
-### 3.2 Rough Train
+### 3.2 Flat 恢复训练
 
-~~~bash
-uv run --locked --extra importers isaaclab train \
-  --rl_library rsl_rl \
-  --task RobotLab-Isaac-Velocity-Rough-E1-Quadruped \
-  --num_envs 4096 --max_iterations 20000 \
-  --viz none physics=newton_mjwarp
-~~~
-
-### 3.3 P1 Resume
-
-~~~bash
+```bash
 uv run --locked --extra importers isaaclab train \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --checkpoint latest --num_envs 4096 --max_iterations 2000 \
+  --checkpoint logs/rsl_rl/e1_quadruped_flat/<RUN>/model_<ITER>.pt \
+  --num_envs 4096 \
+  --max_iterations 2000 \
   --viz none physics=newton_mjwarp
-~~~
+```
 
-也可以指定具体的 model_*.pt。
+### 3.3 Flat 播放
 
-### 3.4 P1 Play
-
-~~~bash
+```bash
 uv run --locked --extra importers isaaclab play \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped \
-  --checkpoint latest --num_envs 4 \
+  --checkpoint logs/rsl_rl/e1_quadruped_flat/<RUN>/model_<ITER>.pt \
+  --num_envs 4 \
   --viz newton_gl physics=newton_mjwarp
-~~~
+```
 
-无图形界面时使用 --viz none。Play 会在训练目录旁生成 exported。
+## 4. P2 负载残差训练
 
-## 4. P2 负载残差策略
+两种 P2 任务都冻结 P1，只训练负载残差 Actor 和对应 Critic。负载课程从低质量开始，逐步扩展到 80 kg。
 
-P2 冻结 P1，只更新残差 Actor 和 Critic。负载课程默认从 0～20 kg 开始，通过成功率逐步提高到 80 kg。
+### 4.1 力矩残差训练
 
-### 4.1 P2 Train
-
-~~~bash
+```bash
 uv run --locked --extra importers isaaclab train \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
-  --num_envs 4096 --max_iterations 10000 \
+  --num_envs 4096 \
+  --max_iterations 10000 \
   --viz none physics=newton_mjwarp
-~~~
+```
 
-小规模检查：
+任务输出目录：
 
-~~~bash
-uv run --locked --extra importers isaaclab train \
-  --rl_library rsl_rl \
-  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
-  --num_envs 16 --max_iterations 2 --experiment_name p2_smoke \
-  --viz none physics=newton_mjwarp
-~~~
+```text
+logs/rsl_rl/e1_quadruped_payload_flat/
+```
 
-### 4.2 P2 Resume
+### 4.2 力矩残差播放
 
-~~~bash
-uv run --locked --extra importers isaaclab train \
-  --rl_library rsl_rl \
-  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
-  --checkpoint "$P2_CKPT" \
-  --num_envs 4096 --max_iterations 2000 \
-  --viz none physics=newton_mjwarp
-~~~
-
-课程上限需要按日志中的 Curriculum/payload_levels 手动恢复。例如从 40 kg 继续：
-
-~~~bash
-uv run --locked --extra importers isaaclab train \
-  --rl_library rsl_rl \
-  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
-  --checkpoint "$P2_CKPT" --num_envs 4096 --max_iterations 2000 \
-  --viz none physics=newton_mjwarp \
-  'env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[0.0,40.0]'
-~~~
-
-### 4.3 P2 Play
-
-~~~bash
+```bash
 uv run --locked --extra importers isaaclab play \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
-  --checkpoint "$P2_CKPT" --num_envs 4 \
+  --checkpoint logs/rsl_rl/e1_quadruped_payload_flat/<RUN>/model_<ITER>.pt \
+  --num_envs 4 \
   --viz newton_gl physics=newton_mjwarp
-~~~
+```
 
-固定 40 kg 回放时增加课程参数：
+固定 80 kg 播放：
 
-~~~bash
-'env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[40.0,40.0]'
-~~~
+```bash
+uv run --locked --extra importers isaaclab play \
+  --rl_library rsl_rl \
+  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload \
+  --checkpoint logs/rsl_rl/e1_quadruped_payload_flat/<RUN>/model_<ITER>.pt \
+  --num_envs 4 \
+  --viz newton_gl physics=newton_mjwarp 'env.events.randomize_rigid_body_mass_base.params.mass_distribution_params=[80.0,80.0]'
+```
 
-### 4.4 P2 固定负载评估
+### 4.3 位置残差训练
 
-~~~bash
+位置残差 Actor 输出 26 维关节位置偏移。位置偏移按 `payload_mass / 80` 门控，最大尺度为 `0.10 rad`。空载时位置残差为零，最终由显式 PD 控制器执行。
+
+```bash
+uv run --locked --extra importers isaaclab train \
+  --rl_library rsl_rl \
+  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload-Position \
+  --num_envs 4096 \
+  --max_iterations 10000 \
+  --viz none physics=newton_mjwarp
+```
+
+当前位置残差训练结果示例：
+
+```text
+logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/
+```
+
+### 4.4 位置残差播放
+
+```bash
+uv run --locked --extra importers isaaclab play \
+  --rl_library rsl_rl \
+  --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload-Position \
+  --checkpoint logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/model_5500.pt \
+  --num_envs 4 \
+  --viz newton_gl physics=newton_mjwarp
+```
+
+### 4.5 固定负载评估
+
+```bash
 uv run --locked --extra importers python scripts/evaluation/evaluate_payload.py \
-  --checkpoint "$P2_CKPT" --device cuda:0 \
+  --checkpoint logs/rsl_rl/e1_quadruped_payload_flat/<RUN>/model_<ITER>.pt \
+  --device cuda:0 \
   --payloads 0 10 20 30 40 50 60 70 80 \
-  --modes nominal residual --num_envs 128 \
-  --seeds 1 2 3 4 5 --duration 20 --vx 0.4 --plot \
-  --output "outputs/evaluation/$P2_RUN/model_$P2_ITER"
-~~~
+  --modes nominal residual \
+  --num_envs 128 \
+  --seeds 1 2 3 4 5 \
+  --duration 20 \
+  --vx 0.4 \
+  --plot \
+  --output outputs/evaluation/<RUN>/model_<ITER>
+```
 
-固定刚性配重评估不能直接说明实机额定承载能力或载人安全性。
+固定刚性配重评估用于比较策略表现，不能直接证明实机额定承载能力或载人安全性。
 
-## 5. 双 Actor 合并导出
+## 5. P1 + P2 合并导出
 
-部署使用单个合并 ONNX。
+### 5.1 力矩残差导出
 
-~~~bash
+```bash
 .venv/bin/python scripts/export/export_combined.py \
-  --checkpoint "$P2_CKPT" --verify --benchmark \
+  --checkpoint logs/rsl_rl/e1_quadruped_payload_flat/<RUN>/model_<ITER>.pt \
+  --verify \
+  --benchmark \
   --runtime-python .venv-deploy/bin/python
-~~~
+```
 
-默认输出目录为 `$POLICY`，其中包含 ONNX、policy_config.yaml、TorchScript 和验证报告。
+默认输出：
 
-~~~bash
+```text
+outputs/policies/<RUN>/model_<ITER>/
+```
+
+### 5.2 位置残差导出
+
+```bash
+.venv/bin/python scripts/export/export_position_combined.py \
+  --checkpoint logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/model_5500.pt \
+  --verify \
+  --benchmark \
+  --runtime-python .venv-deploy/bin/python
+```
+
+默认输出：
+
+```text
+outputs/policies_position/2026-12-25_03-15-14/model_5500/
+```
+
+验证位置残差导出包：
+
+```bash
+.venv/bin/python scripts/export/verify_position_combined.py \
+  --directory outputs/policies_position/2026-12-25_03-15-14/model_5500
+```
+
+验证力矩残差导出包：
+
+```bash
 .venv/bin/python scripts/export/verify_combined.py \
-  --directory "$POLICY"
-~~~
+  --directory outputs/policies/<RUN>/model_<ITER>
+```
 
-部署启动时应显示 116 -> 52。旧版无时钟模型不再兼容。
+位置残差和力矩残差使用不同的导出脚本。部署端根据 `policy_config.yaml` 中的 `residual_type` 自动选择后处理方式。
 
-## 6. P3 负载估计
+## 6. P3 GRU 负载估计
 
-P3 不使用 PPO。当前版本只训练 GRU 历史负载估计器。MuJoCo 采集带真实质量标签的数据，GRU 根据 IMU、关节状态、目标位置、位置误差和上一帧残差力矩估计 0～80 kg 的负载。
+P3 使用 MuJoCo 生成带真实质量标签的数据，GRU 根据 0.5 秒历史估计 0～80 kg 的质量。当前 GRU 输入包含 IMU、关节状态、目标位置、位置误差和上一帧残差输出。
 
-当前新步态策略使用：
+更换 P1 或 P2 后，必须重新采集和训练 P3。力矩残差和位置残差需要分别训练 P3，因为两种策略的动作历史不同。位置残差模式的前馈力矩始终为零。
 
-~~~text
-outputs/policies/2026-12-24_02-12-30/model_9999
-~~~
+### 6.1 力矩残差数据采集
 
-P3 输出统一保存到：
+先激活训练环境：
 
-~~~text
-outputs/estimation/2026-12-24_02-12-30/model_9999
-~~~
+```bash
+source .venv/bin/activate
+```
 
-### 6.1 数据采集
-
-~~~bash
-.venv-deploy/bin/python -m scripts.estimation.collect_data \
+```bash
+python -m scripts.estimation.collect_data \
   --policy outputs/policies/2026-12-24_02-12-30/model_9999 \
+  --mode dynamic \
   --episodes 360 \
   --duration 5 \
-  --output outputs/estimation/2026-12-24_02-12-30/model_9999/data
-~~~
+  --seed 710 \
+  --gain-jitter 0.05 \
+  --output outputs/estimation/datasets/torque_residual_9999_v1
+```
 
-### 6.2 训练 GRU 和导出 ONNX
+### 6.2 位置残差数据采集
 
-~~~bash
-.venv/bin/python -m scripts.estimation.train_estimator \
-  --dataset outputs/estimation/2026-12-24_02-12-30/model_9999/data \
+```bash
+python -m scripts.estimation.collect_data \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --mode dynamic \
+  --episodes 360 \
+  --duration 5 \
+  --seed 810 \
+  --gain-jitter 0.05 \
+  --output outputs/estimation/datasets/position_residual_5500_v1
+```
+
+### 6.3 位置残差 GRU 训练
+
+```bash
+python -m scripts.estimation.train_estimator \
+  --dataset outputs/estimation/datasets/position_residual_5500_v1 \
+  --output outputs/estimation/position_residual_5500/gru \
+  --history-length 25 \
   --epochs 30 \
-  --output outputs/estimation/2026-12-24_02-12-30/model_9999/gru
+  --stride 6 \
+  --batch-size 256 \
+  --seed 814 \
+  --device cpu
+```
 
-.venv/bin/python -m scripts.estimation.export_estimator \
-  --checkpoint outputs/estimation/2026-12-24_02-12-30/model_9999/gru/best.pt \
-  --output outputs/estimation/2026-12-24_02-12-30/model_9999/neural \
+### 6.4 GRU ONNX 导出
+
+```bash
+python -m scripts.estimation.export_estimator \
+  --checkpoint outputs/estimation/position_residual_5500/gru/best.pt \
+  --output outputs/estimation/position_residual_5500/neural \
   --runtime-python .venv-deploy/bin/python
-~~~
+```
 
-生成部署配置：
+### 6.5 估计器配置
 
-~~~bash
-cp deploy/configs/estimation.yaml \
-  outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml
+顶层配置文件需要位于：
 
-sed -i 's#../../outputs/estimation/##g' \
-  outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml
-~~~
+```text
+outputs/estimation/<NAME>/estimation.yaml
+```
 
-### 6.3 P3 闭环验证
+其中 `neural` 指向同目录下的 `neural/estimator_config.yaml`。当前的位置残差配置位于：
 
-只比较真实质量和 GRU 估计：
+```text
+outputs/estimation/position_residual_5500/estimation.yaml
+```
 
-~~~bash
-.venv-deploy/bin/python -m scripts.estimation.evaluate_closed_loop \
-  --policy outputs/policies/2026-12-24_02-12-30/model_9999 \
-  --estimation-config outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml \
-  --methods oracle neural \
-  --payloads 0 10 20 30 40 50 60 70 80 \
-  --command 0.4 0 0 \
-  --duration 10 \
-  --output outputs/estimation/2026-12-24_02-12-30/model_9999/closed_loop_neural
-~~~
+## 7. Sim2Sim
 
-80 kg 的纯 GRU 闭环验证：
+Sim2Sim 使用 `.venv-deploy`、MuJoCo 和手柄。命令默认打开窗口、使用手柄、持续运行，不保存仿真数据。按 X 站立，等待 `STANDBY` 后按 A 进入 `LOCOMOTION`。按 B 退出，按 Y 进入阻尼，按 Back 重置。
 
-~~~bash
+### 7.1 位置残差加 GRU
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2sim.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --payload 80 \
+  --estimator neural \
+  --estimation-config outputs/estimation/position_residual_5500/estimation.yaml
+```
+
+### 7.2 位置残差固定质量
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2sim.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --payload 80 \
+  --estimator fixed
+```
+
+### 7.3 力矩残差加 GRU
+
+```bash
 .venv-deploy/bin/python -m deploy.sim2sim.main \
   --policy outputs/policies/2026-12-24_02-12-30/model_9999 \
   --payload 80 \
-  --mass-mode neural \
+  --estimator neural \
   --estimation-config outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml
-~~~
+```
 
-该命令打开 MuJoCo 窗口并使用手柄。按 X 站立，等待 `STANDBY` 后按 A 进入 `LOCOMOTION`。不指定 `--duration` 时会持续运行，按 B 退出或关闭 MuJoCo 窗口。`--payload` 是仿真中的真实物理配重，GRU 不直接读取它。
+### 7.4 接口检查
 
-P3 部署只使用 `--mass-mode neural`。不需要执行 `scripts.estimation.fit_static`，也不使用 `--mass-mode static` 或 `--mass-mode hybrid`。
-
-更换 P1 或 P2 后，必须重新采集和训练 P3。估计器会校验合并 ONNX 哈希、关节顺序、观测布局和控制周期。
-
-## 7. Sim2Sim 部署
-
-Sim2Sim 使用 `.venv-deploy`、MuJoCo、合并 ONNX 和手柄。当前部署只使用 GRU 负载估计器。
-
-### 7.1 手柄模式
-
-空载测试：
-
-~~~bash
+```bash
 .venv-deploy/bin/python -m deploy.sim2sim.main \
-  --policy outputs/policies/2026-12-24_02-12-30/model_9999 \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --estimator fixed \
   --payload 0 \
-  --mass-mode neural \
-  --estimation-config outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml
-~~~
+  --validate-policy-only
+```
 
-80 kg 仿真负载测试：
+`--payload` 是 MuJoCo 中的真实物理配重。GRU 不直接读取这个参数。`--estimator neural` 时，GRU 根据反馈历史实时估计质量。`--estimator fixed` 时，策略直接使用 `--payload`。
 
-~~~bash
-.venv-deploy/bin/python -m deploy.sim2sim.main \
+## 8. Sim2Real
+
+Sim2Real 使用 `.venv-deploy` 和项目内的 DroidUp SDK。硬件地址与关节映射位于 `deploy/configs/robot.yaml`，仿真和实机共用 `deploy/configs/control.yaml`。当前入口默认是控制模式、GRU 估计和手柄控制。
+
+### 8.1 离线策略检查
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --estimator fixed \
+  --payload 0 \
+  --validate-policy-only
+```
+
+### 8.2 只读反馈
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
+  --monitor-imu \
+  --duration 5
+```
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --read-only
+```
+
+### 8.3 Shadow 模式
+
+Shadow 只读取硬件反馈，不写入电机：
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --shadow \
+  --estimator neural \
+  --estimation-config outputs/estimation/position_residual_5500/estimation.yaml \
+  --duration 30 \
+  --log outputs/sim2real/position_shadow.jsonl
+```
+
+### 8.4 位置残差控制
+
+位置残差策略发送目标关节位置，前馈力矩为零：
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --estimator neural \
+  --estimation-config outputs/estimation/position_residual_5500/estimation.yaml \
+  --log outputs/sim2real/position_neural_$(date +%H%M%S).jsonl
+```
+
+### 8.5 力矩残差控制
+
+```bash
+.venv-deploy/bin/python -m deploy.sim2real.main \
   --policy outputs/policies/2026-12-24_02-12-30/model_9999 \
-  --payload 80 \
-  --mass-mode neural \
-  --estimation-config outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml
-~~~
+  --estimator neural \
+  --estimation-config outputs/estimation/2026-12-24_02-12-30/model_9999/estimation.yaml \
+  --log outputs/sim2real/torque_neural_$(date +%H%M%S).jsonl
+```
 
-命令不包含 `--headless`，因此会打开 MuJoCo 窗口。命令不包含 `--command`，速度完全由手柄控制。命令不包含 `--duration`，会持续运行，按 B 退出或关闭窗口。命令不包含 `--record`，不会保存仿真数据。
+启动后按 X 进入站立，等待 `STANDBY` 和 `[ESTIMATE] ready`，再按 A 进入运动。按 B 退出，按 Y 进入阻尼。
 
-按 X 站立，等待 `STANDBY` 后按 A 进入 `LOCOMOTION`。左摇杆控制前进、后退和侧移，右摇杆控制转向。Y 进入阻尼，Back 重置仿真。
+实机测试应先进行空载和已知质量配重测试。自动 GRU 估计使用的是反馈历史，真实负载质量不会作为部署输入直接提供。载人测试需要独立的急停、防跌落措施和硬件限矩确认。
 
-`--payload` 只设置 MuJoCo 中的真实物理配重。GRU 根据 IMU、关节状态、目标位置、关节误差和上一帧残差力矩实时估计质量。`STANDBY` 阶段会先收集约 1 秒的静止历史并运行一次 GRU，得到进入运动前的初值。进入 `LOCOMOTION` 后，GRU 每个策略周期继续更新估计值。Sim2Sim 默认每 1 秒打印一次当前策略质量和 GRU 原始估计值，需要更高频率时可增加 `--estimate-print-interval 0.2`。
+## 9. 常用检查
 
-## 8. Sim2Real 部署
+```bash
+.venv-deploy/bin/python -m pytest -q deploy/tests
+```
 
-Sim2Real 使用 .venv-deploy 和独立 DroidUp SDK。硬件地址和关节映射位于 deploy/configs/robot.yaml，仿真和实机控制参数统一位于 deploy/configs/control.yaml，其中 `real:` 区块保存实机覆盖项。
+```bash
+.venv-deploy/bin/python -m deploy.sim2sim.main \
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --estimator fixed \
+  --payload 0 \
+  --validate-policy-only
+```
 
-Sim2Sim 使用 `control.yaml` 的顶层参数。Sim2Real 自动叠加其中的 `real:` 区块，因此不再使用单独的 `control_real.yaml`。
-
-### 8.1 离线检查
-
-~~~bash
+```bash
 .venv-deploy/bin/python -m deploy.sim2real.main \
-  --policy "$POLICY" --validate-policy-only
-.venv-deploy/bin/python -m pytest -q deploy/tests/test_sim2real.py
-~~~
+  --policy outputs/policies_position/2026-12-25_03-15-14/model_5500 \
+  --estimator fixed \
+  --payload 0 \
+  --validate-policy-only
+```
 
-### 8.2 实机反馈和 Shadow
-
-下面的命令只读取反馈，不下发电机指令。
-
-~~~bash
-.venv-deploy/bin/python -m deploy.sim2real.main --policy "$POLICY" --read-only
-.venv-deploy/bin/python -m deploy.sim2real.main --monitor-imu --duration 5
-.venv-deploy/bin/python -m deploy.sim2real.main \
-  --policy "$POLICY" --shadow --payload 0 --duration 30 \
-  --log outputs/sim2real/shadow.jsonl
-~~~
-
-### 8.3 空载控制
-
-确认反馈、关节映射、手柄、独立急停和防跌落措施都正常后，才进入控制模式。
-
-~~~bash
-.venv-deploy/bin/python -m deploy.sim2real.main \
-  --policy "$POLICY" --control --payload 0 \
-  --log outputs/sim2real/control.jsonl
-~~~
-
-### 8.4 自动负载估计和残差补偿
-
-**实机写入**　实际空载时 GRU 也可能产生非零前馈。启用前需验证估重误差、固件前馈单位和方向、PD 叠加及最终限幅。配置中 `feedforward_verified: false` 会阻止自动控制。详见[实机控制边界](deploy/README.md#控制模式的边界)。
-
-~~~bash
-.venv-deploy/bin/python -m deploy.sim2real.main \
-  --policy "$POLICY" --control --mass-mode neural \
-  --estimation-config "$EST/estimation.yaml" \
-  --log outputs/sim2real/neural.jsonl
-~~~
-
-| 按键 | 功能 |
-| --- | --- |
-| X | 插值到默认站姿 |
-| A | 从 STANDBY 进入 LOCOMOTION |
-| Y | 进入阻尼 |
-| B | 退出并尝试发送阻尼 |
-
-实机测试应先空载，再使用已知质量的固定配重。不要直接进行载人测试。
-
-## 9. 代码位置
-
-~~~text
-source/e1_hourse/                 # Isaac Lab 任务、模型和冻结 P1
-scripts/evaluation/               # P2 固定负载评估
-scripts/export/                   # 双 Actor 合并导出和验证
-scripts/estimation/               # P3 数据、训练、导出和闭环评估
-deploy/common/                    # 手柄、状态机、观测、推理和估重
-deploy/sim2sim/                   # MuJoCo 部署
-deploy/sim2real/                  # DroidUp 实机部署
-deploy/configs/                   # 控制、设备和估计器配置
-deploy/sdk/                       # 独立 DroidUp SDK
-~~~
+日志中的 `policy_mass` 是送入 Actor 的质量，`raw_estimate_kg` 是 GRU 原始输出。位置残差部署的 `feedforward` 应为全零。力矩残差部署的 `feedforward` 是 P2 输出经过质量缩放后的前馈力矩。

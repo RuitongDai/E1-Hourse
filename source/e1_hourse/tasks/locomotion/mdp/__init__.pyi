@@ -12,6 +12,8 @@ __all__ = [
     "FrozenNominalPolicy",
     "PayloadResidualAction",
     "PayloadResidualActionCfg",
+    "PayloadPositionResidualAction",
+    "PayloadPositionResidualActionCfg",
     "PayloadCurriculum",
     "PayloadObservation",
     "last_nominal_action",
@@ -22,6 +24,8 @@ __all__ = [
     "residual_torque_l2",
     "residual_torque_rate_l2",
     "torque_saturation_l2",
+    "residual_position_l2",
+    "residual_position_rate_l2",
     "DiscreteCommandController",
     "DiscreteCommandControllerCfg",
     "GaitReward",
@@ -118,6 +122,7 @@ from .rewards import (
 from .utils import is_env_assigned_to_terrain, is_robot_on_terrain
 from .nominal_policy import FrozenNominalPolicy
 from .payload_actions import PayloadResidualAction, PayloadResidualActionCfg
+from .position_residual_actions import PayloadPositionResidualAction, PayloadPositionResidualActionCfg
 from .payload_curriculum import PayloadCurriculum
 from .payload_observations import PayloadObservation, last_nominal_action, payload_privileged
 from .payload_rewards import (
@@ -128,4 +133,5 @@ from .payload_rewards import (
     residual_torque_rate_l2,
     torque_saturation_l2,
 )
+from .position_residual_rewards import residual_position_l2, residual_position_rate_l2
 from .gait_clock import CLOCK_PARAMS, gait_clock, periodic_gait_reward

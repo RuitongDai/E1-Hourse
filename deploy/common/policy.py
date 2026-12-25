@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .controller import postprocess
+from .controller import postprocess, postprocess_position
 from .observation import Observation
 from .types import vector
 
@@ -16,9 +16,10 @@ DEFAULT_POLICY = Path(__file__).resolve().parents[2] / "outputs/policies/2026-12
 
 class Policy:
     def __init__(self, directory: Path, mass: float):
-        import onnxruntime as ort
-
         cfg = yaml.safe_load((directory / "policy_config.yaml").read_text())
+        self.residual_type = cfg.get("residual_type", "torque")
+        if self.residual_type not in ("torque", "position"):
+            raise ValueError(f"Unsupported residual type: {self.residual_type}")
         spec = cfg["policy"]
         path = directory / spec["onnx"]
         model_bytes = path.read_bytes()
@@ -58,9 +59,10 @@ class Policy:
             raise ValueError("Invalid maximum mass")
         self.max_mass = float(maximum)
         self.set_mass(mass)
-        self.factor = payload["residual_torque_scale"]
+        factor_key = "residual_torque_scale" if self.residual_type == "torque" else "residual_position_scale"
+        self.factor = payload[factor_key]
         if not 0 <= self.factor <= 1:
-            raise ValueError("Invalid residual torque scale")
+            raise ValueError(f"Invalid {factor_key}")
 
         if self.position_clip[0] >= self.position_clip[1] or np.any(self.action_scale <= 0):
             raise ValueError("Invalid position clip or action scale")
@@ -71,22 +73,40 @@ class Policy:
         self.gait_clock = self.encoder.clock
         self.command_ranges = self.encoder.ranges
 
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = options.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(model_bytes, options, providers=["CPUExecutionProvider"])
-        for ports, label, name, width in (
-            (self.session.get_inputs(), "input", "obs", self.input_size),
-            (self.session.get_outputs(), "output", "actions", 52),
-        ):
-            if (
-                len(ports) != 1
-                or ports[0].shape != [1, width]
-                or ports[0].name != name
-                or ports[0].type != "tensor(float)"
-                or spec[label + "_name"] != name
-                or spec[label + "_shape"] != [1, width]
+        self.session = None
+        self.torchscript = None
+        try:
+            import onnxruntime as ort
+
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = options.inter_op_num_threads = 1
+            self.session = ort.InferenceSession(model_bytes, options, providers=["CPUExecutionProvider"])
+        except ModuleNotFoundError as error:
+            # IsaacLab's training environment does not need ONNX Runtime. The
+            # export package also contains TorchScript for data collection and
+            # offline checks in that environment.
+            try:
+                import torch
+            except ModuleNotFoundError:
+                raise error
+            torchscript = directory / spec["torchscript"]
+            if not torchscript.is_file():
+                raise error
+            self.torchscript = torch.jit.load(str(torchscript), map_location="cpu").eval()
+        if self.session is not None:
+            for ports, label, name, width in (
+                (self.session.get_inputs(), "input", "obs", self.input_size),
+                (self.session.get_outputs(), "output", "actions", 52),
             ):
-                raise ValueError(f"Expected FP32 {name} [1,{width}]")
+                if (
+                    len(ports) != 1
+                    or ports[0].shape != [1, width]
+                    or ports[0].name != name
+                    or ports[0].type != "tensor(float)"
+                    or spec[label + "_name"] != name
+                    or spec[label + "_shape"] != [1, width]
+                ):
+                    raise ValueError(f"Expected FP32 {name} [1,{width}]")
         self.history = np.zeros(52, dtype=np.float32)
         self.obs = np.zeros(self.input_size, dtype=np.float32)
         self.reset()
@@ -128,9 +148,15 @@ class Policy:
             self.history,
             self.mass,
         )
-        actions = self.session.run(["actions"], {"obs": self.obs[None, :]})[0][0]
+        if self.session is not None:
+            actions = self.session.run(["actions"], {"obs": self.obs[None, :]})[0][0]
+        else:
+            import torch
+
+            actions = self.torchscript(torch.from_numpy(self.obs[None, :])).detach().cpu().numpy()[0]
         vector(actions, 52, "actions")
-        targets = postprocess(self, actions, float(self.obs[-1]))
+        converter = postprocess if self.residual_type == "torque" else postprocess_position
+        targets = converter(self, actions, float(self.obs[-1]))
         # Preserve both raw outputs, even at zero mass and during the output ramp.
         self.history[:] = actions
         self.step += 1
