@@ -1,4 +1,4 @@
-"""E1 hardware client. Default: a single read-only sample. Only --control enables motor RPCs."""
+"""E1 hardware client. Default: GRU estimation with gamepad control."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ import numpy as np
 import yaml
 
 from deploy.common.estimation.manager import Estimator, add_options
+from deploy.common.config import load_control_config
 from deploy.common.gamepad import Gamepad, monitor
 from deploy.common.policy import DEFAULT_POLICY, Policy
 from deploy.common.state_machine import Controller, State
@@ -22,7 +23,7 @@ from .safety import filter_events, positive
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "deploy/configs/robot.yaml"
-CONTROL = ROOT / "deploy/configs/control_real.yaml"
+CONTROL = ROOT / "deploy/configs/control.yaml"
 
 
 def parse_args(argv=None):
@@ -30,7 +31,7 @@ def parse_args(argv=None):
     group = parser.add_mutually_exclusive_group()
     for flag in ("read-only", "monitor-imu", "shadow", "validate-policy-only", "test-gamepad", "control"):
         group.add_argument("--" + flag, dest="mode", action="store_const", const=flag)
-    parser.set_defaults(mode="read-only")
+    parser.set_defaults(mode="control")
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--control-config", type=Path, default=CONTROL)
     parser.add_argument("--policy", type=Path, help="P1 + P2 combined export directory")
@@ -49,8 +50,10 @@ def parse_args(argv=None):
         help="Fixed policy input for read-only or shadow mode",
     )
     args = parser.parse_args(argv)
-    if args.mode == "control" and args.policy is None:
-        parser.error("--control requires an explicit --policy DIRECTORY")
+    # Diagnostic modes do not have a continuous policy loop. Keep them usable
+    # when the deployment default is neural estimation.
+    if args.mode in ("read-only", "monitor-imu", "test-gamepad"):
+        args.estimator = "fixed"
     args.policy = args.policy or DEFAULT_POLICY
     if args.estimator != "fixed":
         if args.mode not in ("shadow", "validate-policy-only", "control"):
@@ -172,7 +175,7 @@ def run(args, robot, controller, pad, output, recorder):
 
 def main(argv=None):
     args = parse_args(argv)
-    cfg = yaml.safe_load(args.control_config.read_text())
+    cfg = load_control_config(args.control_config, "real")
     index = cfg["gamepad_index"] if args.gamepad_index is None else args.gamepad_index
     if index < 0 or not 0 <= cfg["deadzone"] < 1:
         raise ValueError("Invalid gamepad index or deadzone")

@@ -10,7 +10,8 @@ from .controller import postprocess
 from .observation import Observation
 from .types import vector
 
-DEFAULT_POLICY = Path(__file__).resolve().parents[2] / "outputs/policies/2026-12-16_09-44-29/model_8000"
+# Current merged P1 + P2 Walk export. Override with --policy when testing another export.
+DEFAULT_POLICY = Path(__file__).resolve().parents[2] / "outputs/policies/2026-12-24_02-12-30/model_9999"
 
 
 class Policy:

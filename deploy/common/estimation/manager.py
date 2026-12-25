@@ -18,7 +18,7 @@ def add_options(parser):
         "--estimator",
         dest="estimator",
         choices=["fixed", "static", "neural", "hybrid"],
-        default="fixed",
+        default="neural",
     )
     parser.add_argument("--estimation-config", type=Path, default=DEFAULT_CONFIG)
 
@@ -140,9 +140,7 @@ class Estimator:
             return
         self.frames.append(features(feedback, command, *self.last))
         self.raw = self.predict_neural()
-        # Payload is fixed over this walk. Preserve the empty-load gate until next standby.
-        if self.initial == 0:
-            return
+        # A zero standby estimate is a starting point, not a latch.
         desired = self.raw
         if self.method == "hybrid":
             radius = self.cfg["hybrid_max_adjustment_kg"]

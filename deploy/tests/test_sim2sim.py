@@ -1,4 +1,4 @@
-"""Sim2Sim acceptance tests using the exported model_8000 package, with no display or physical pad."""
+"""Sim2Sim acceptance tests using the current clocked Walk package."""
 
 import ctypes
 from pathlib import Path
@@ -38,8 +38,10 @@ def test_walk_and_feedback(kg, cfg):
     a, b = sim.records[100:102]
     assert a["state"] == "LOCOMOTION"
     assert a["obs"][-1] == pytest.approx(kg / 80)
-    np.testing.assert_array_equal(a["obs"][61:113], 0)
-    np.testing.assert_array_equal(b["obs"][61:113], a["raw_actions"])
+    np.testing.assert_array_equal(a["obs"][61:87], 0)
+    np.testing.assert_array_equal(a["obs"][89:115], 0)
+    np.testing.assert_array_equal(b["obs"][61:87], a["raw_actions"][:26])
+    np.testing.assert_array_equal(b["obs"][89:115], a["raw_actions"][26:])
     np.testing.assert_allclose(a["obs"][:3], a["gyro"] * 0.25, atol=1e-6)
     np.testing.assert_allclose(a["obs"][9:35], a["q"] - p.default_joint_positions, atol=1e-6)
     np.testing.assert_allclose(a["obs"][35:61], a["dq"] * 0.05, atol=1e-6)
@@ -78,11 +80,11 @@ def test_transitions_and_reset(cfg):
 
 def test_cli_and_recording(tmp_path):
     path = tmp_path / "run.npz"
-    args = ["--headless", "--duration", "2.2", "--record", str(path)]
+    args = ["--headless", "--duration", "3.2", "--record", str(path)]
     main(args)
     with np.load(path) as data:
-        assert data["obs"].shape == (110, 114)
-        assert data["raw_actions"].shape == (110, 52)
+        assert data["obs"].shape == (160, 116)
+        assert data["raw_actions"].shape == (160, 52)
         assert np.count_nonzero(data["state"] == "LOCOMOTION") == 10
     with pytest.raises(SystemExit):
         main(args)

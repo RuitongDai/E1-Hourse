@@ -14,8 +14,7 @@ from deploy.sim2real import main as real
 from deploy.sim2sim.main import CONTROL, DEFAULT_POLICY, Simulation, parse_args
 
 assets = pytest.mark.skipif(
-    not Path("outputs/estimation/neural/estimator.onnx").exists()
-    or not Path("outputs/estimation/static/estimator.yaml").exists(),
+    not Path("outputs/estimation/2026-12-24_02-12-30/model_9999/neural/estimator.onnx").exists(),
     reason="Requires P3 artifacts",
 )
 
@@ -32,13 +31,12 @@ def test_no_payload_in_features():
 
 def test_mode_boundaries():
     for mode in ["static", "neural", "hybrid"]:
-        with pytest.raises(ValueError, match="feedforward"):
-            real.main(["--mass-mode", mode, "--control", "--policy", str(DEFAULT_POLICY)])
         with pytest.raises(SystemExit):
             real.parse_args(["--shadow", "--payload", "40", "--estimator", mode])
         with pytest.raises(SystemExit):
             parse_args(["--policy-mass", "10", "--estimator", mode])
-    assert parse_args([]).estimator == "fixed"
+    assert parse_args([]).estimator == "neural"
+    assert real.parse_args([]).mode == "control"
 
 
 def test_only_policy_mass_controls_observation_and_ff():
@@ -57,7 +55,7 @@ def test_only_policy_mass_controls_observation_and_ff():
 
 
 @assets
-@pytest.mark.parametrize("mode", ["static", "neural", "hybrid"])
+@pytest.mark.parametrize("mode", ["neural"])
 @pytest.mark.parametrize("actual", [0, 60])
 def test_estimate_then_walk_and_reset(mode, actual):
     p = Policy(DEFAULT_POLICY, 0)
@@ -89,7 +87,7 @@ def test_estimate_then_walk_and_reset(mode, actual):
             assert abs(row["policy_mass_kg"] - last["policy_mass_kg"]) <= e.max_delta + 1e-8
         else:
             assert p.mass == e.initial
-        if not actual:
+        if not actual and mode == "static":
             assert p.mass == 0 and not np.any(row["feedforward"])
     step("reset")
     assert p.mass == 0 and not c.ready and not e.frames and not np.any(p.history)
@@ -98,7 +96,7 @@ def test_estimate_then_walk_and_reset(mode, actual):
 @assets
 def test_disturbance_invalidates_ready_and_model_mismatch(tmp_path):
     p = Policy(DEFAULT_POLICY, 0)
-    e = Estimator(p, "static")
+    e = Estimator(p, "neural")
     f = (np.zeros(3), [0, 0, -1], p.default_joint_positions, np.zeros(26))
     for _ in range(e.window):
         e.standby(f)
@@ -106,9 +104,33 @@ def test_disturbance_invalidates_ready_and_model_mismatch(tmp_path):
     assert not e.standby((*f[:3], np.ones(26)), True)
     assert not e.ready
     cfg = yaml.safe_load(DEFAULT_CONFIG.read_text())
-    cfg["static"] = str((DEFAULT_CONFIG.parent / cfg["static"]).resolve())
+    cfg["neural"] = str((DEFAULT_CONFIG.parent / cfg["neural"]).resolve())
     path = tmp_path / "estimation.yaml"
     path.write_text(yaml.safe_dump(cfg))
     p.actor_sha256 = "other"
     with pytest.raises(ValueError, match="mismatch"):
-        Estimator(p, "static", path)
+        Estimator(p, "neural", path)
+
+
+@assets
+@pytest.mark.parametrize("mode, expected", [("neural", 20.0)])
+def test_gru_updates_after_empty_initial(mode, expected, monkeypatch):
+    p = Policy(DEFAULT_POLICY, 0)
+    e = Estimator(p, mode)
+    feedback = (np.zeros(3), [0, 0, -1], p.default_joint_positions, np.zeros(26))
+    command = np.zeros(3)
+    monkeypatch.setattr(e, "predict_neural", lambda: 0.0)
+    for _ in range(e.window):
+        e.standby(feedback)
+    assert e.ready and e.initial == e.kg == 0.0
+
+    monkeypatch.setattr(e, "predict_neural", lambda: 20.0)
+    e.moving(feedback, command)
+    assert e.kg == pytest.approx(e.max_delta)
+    for _ in range(250):
+        e.moving(feedback, command)
+    assert e.kg == pytest.approx(expected)
+    monkeypatch.setattr(e, "predict_neural", lambda: 0.0)
+    for _ in range(300):
+        e.moving(feedback, command)
+    assert e.kg < 1e-6

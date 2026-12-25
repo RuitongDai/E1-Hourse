@@ -10,6 +10,7 @@ import numpy as np
 import yaml
 
 from deploy.common.estimation.manager import Estimator, add_options
+from deploy.common.config import load_control_config
 from deploy.common.gamepad import Gamepad, GamepadDisconnected, monitor
 from deploy.common.policy import DEFAULT_POLICY, Policy
 from deploy.common.state_machine import Controller, State
@@ -37,6 +38,12 @@ def parse_args(argv=None):
     parser.add_argument(
         "--duration", type=float, help="Total seconds including standing (automatic default 12)"
     )
+    parser.add_argument(
+        "--estimate-print-interval",
+        type=float,
+        default=1.0,
+        help="Print the current GRU estimate during locomotion every N seconds",
+    )
     parser.add_argument("--gamepad-index", type=int)
     parser.add_argument("--gamepad-debug", action="store_true")
     parser.add_argument("--record", type=Path, help="New .npz file with state, motion and policy data")
@@ -58,17 +65,21 @@ def parse_args(argv=None):
         parser.error("Physical payload must be in [0,80] kg")
     if args.duration is not None and not (0 < args.duration < np.inf):
         parser.error("--duration must be positive and finite")
+    if not 0 < args.estimate_print_interval < np.inf:
+        parser.error("--estimate-print-interval must be positive and finite")
     if args.record and (args.record.suffix != ".npz" or args.record.exists()):
         parser.error("--record requires a new .npz file")
     return args
 
 
 class Simulation:
-    def __init__(self, policy, config, actual_mass=None, estimator=None):
+    def __init__(self, policy, config, actual_mass=None, estimator=None, estimate_print_interval=1.0):
         if estimator is not None and actual_mass is None:
             raise ValueError("Automatic mode needs a separate simulated load")
         self.controller = Controller(policy, config, estimator)
         self.robot = Robot(policy, actual_mass)
+        self.estimate_print_steps = max(1, round(estimate_print_interval / policy.dt))
+        self.last_estimate_print_step = -self.estimate_print_steps
         self.steps = 0
         self.policy_steps = 0
         self.min_height = np.inf
@@ -86,8 +97,9 @@ class Simulation:
         feedback = robot.feedback()
         was_ready = c.ready
         target = c.tick(feedback, request, events)
-        if not was_ready and c.ready:
+        if c.estimator is not None and not was_ready and c.ready:
             print(f"[ESTIMATE] ready {c.policy.mass:.2f} kg")
+            self.last_estimate_print_step = self.steps
         if previous == State.STANDBY and c.state == State.STANDBY and "start" in events:
             print("[ESTIMATE] Wait for stable standing and press A again")
         if c.state != previous:
@@ -96,6 +108,17 @@ class Simulation:
             print("[GAMEPAD] Press X and wait for STANDBY before pressing A")
         if target is None:
             return
+        if (
+            c.estimator is not None
+            and c.ready
+            and c.state == State.LOCOMOTION
+            and self.steps - self.last_estimate_print_step >= self.estimate_print_steps
+        ):
+            print(
+                f"[ESTIMATE] locomotion policy_mass={c.policy.mass:.2f} kg "
+                f"raw={c.estimator.raw:.2f} kg"
+            )
+            self.last_estimate_print_step = self.steps
         if record:
             # All samples are pre-step so observation and measured state share a timestamp.
             self.records.append(
@@ -138,7 +161,7 @@ class Simulation:
 
 
 def run(args, policy, config, index, estimator):
-    sim = Simulation(policy, config, args.payload, estimator)
+    sim = Simulation(policy, config, args.payload, estimator, args.estimate_print_interval)
     c, robot = sim.controller, sim.robot
     automatic = args.headless or args.command is not None or args.pd_only
     requested = c.check_command(args.command or [0, 0, 0])
@@ -207,7 +230,7 @@ def run(args, policy, config, index, estimator):
 
 def main(argv=None):
     args = parse_args(argv)
-    config = yaml.safe_load(args.config.read_text())
+    config = load_control_config(args.config, "sim2sim")
     index = config["gamepad_index"] if args.gamepad_index is None else args.gamepad_index
     if index < 0 or not 0 <= config["deadzone"] < 1:
         raise ValueError("Expected a nonnegative gamepad index and deadzone in [0,1)")

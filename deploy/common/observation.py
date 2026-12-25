@@ -10,27 +10,22 @@ from .types import vector
 class Observation:
     def __init__(self, cfg):
         shape = cfg["policy"]["input_shape"]
-        if shape not in ([1, 114], [1, 116]):
-            raise ValueError("Expected a combined policy [1,116] or legacy [1,114]")
-        self.width = shape[1]
-        self.clock = cfg.get("gait_clock")
-        if self.width == 116:
-            if not isinstance(self.clock, dict) or set(self.clock) != {
-                "frequency",
-                "linear_threshold",
-                "angular_threshold",
-            }:
-                raise ValueError("Missing Walk gait_clock parameters")
-            if not (
-                0 < self.clock["frequency"] < math.inf
-                and all(0 <= self.clock[k] < math.inf for k in ("linear_threshold", "angular_threshold"))
-            ):
-                raise ValueError("Invalid gait_clock parameters")
-            ranges = cfg["command_ranges"]
-        else:
-            if self.clock is not None:
-                raise ValueError("Legacy model cannot use gait_clock")
-            ranges = cfg.get("command_ranges", [[-1.0, 1.0]] * 3)
+        if shape != [1, 116]:
+            raise ValueError("Expected the current Walk policy input shape [1,116]")
+        self.width = 116
+        self.clock = cfg["gait_clock"]
+        if not isinstance(self.clock, dict) or set(self.clock) != {
+            "frequency",
+            "linear_threshold",
+            "angular_threshold",
+        }:
+            raise ValueError("Missing Walk gait_clock parameters")
+        if not (
+            0 < self.clock["frequency"] < math.inf
+            and all(0 <= self.clock[k] < math.inf for k in ("linear_threshold", "angular_threshold"))
+        ):
+            raise ValueError("Invalid gait_clock parameters")
+        ranges = cfg["command_ranges"]
         self.ranges = np.asarray(ranges, dtype=float)
         if (
             self.ranges.shape != (3, 2)
@@ -77,8 +72,6 @@ class Observation:
         self.dt = float(cfg["control"]["policy_dt"])
 
     def gait(self, step, command):
-        if not self.clock:
-            return ()
         if (
             math.hypot(*command[:2]) <= self.clock["linear_threshold"]
             and abs(command[2]) <= self.clock["angular_threshold"]

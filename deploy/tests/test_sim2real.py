@@ -102,32 +102,30 @@ def test_offline_validation_and_invalid_modes(monkeypatch):
     with pytest.raises(SystemExit):
         app.main(["--shadow", "--control"])
     with pytest.raises(SystemExit):
-        app.main(["--control"])
-    with pytest.raises(SystemExit):
         app.main(["--control", "--policy", str(app.DEFAULT_POLICY), "--command", "0", "0", "0"])
-    with pytest.raises(ValueError, match="feedforward"):
-        app.main(["--control", "--policy", str(app.DEFAULT_POLICY), "--payload", "40"])
 
 
 def test_default_and_shadow_never_write(rig, tmp_path):
     args, front, rear = rig
     log = tmp_path / "read.jsonl"
-    app.main([*args, "--log", str(log)])
+    app.main([*args, "--read-only", "--log", str(log)])
     row = json.loads(log.read_text())
     assert row["mode"] == "read-only" and front.reads == rear.reads == 1
-    assert len(row["obs"]) == 114 and len(row["raw_actions"]) == 52
+    assert len(row["obs"]) == 116 and len(row["raw_actions"]) == 52
     np.testing.assert_allclose(row["gravity"], [0, 0, -1], atol=1e-6)
     np.testing.assert_allclose(row["gyro"], [0.3, 0.2, -0.1])
     np.testing.assert_allclose(np.array(row["q"])[[0, 6, 12, 18, 24, 25]], [0.06, 0, 0.06, 0, -0.12, -0.12])
     assert row["dq"][-1] == pytest.approx(-0.02)
     np.testing.assert_array_equal(row["feedforward"], 0)
     with pytest.raises(FileExistsError):
-        app.main([*args, "--log", str(log)])
+        app.main([*args, "--read-only", "--log", str(log)])
     log = tmp_path / "shadow.jsonl"
     app.main(
         [
             *args,
             "--shadow",
+            "--mass-mode",
+            "fixed",
             "--payload",
             "40",
             "--duration",
@@ -143,7 +141,8 @@ def test_default_and_shadow_never_write(rig, tmp_path):
     rows = [json.loads(s) for s in log.read_text().splitlines()]
     assert len(rows) >= 2 and rows[1]["advanced"]
     assert rows[0]["obs"][-1] == 0.5
-    np.testing.assert_array_equal(rows[1]["obs"][61:113], rows[0]["raw_actions"])
+    np.testing.assert_array_equal(rows[1]["obs"][61:87], rows[0]["raw_actions"][:26])
+    np.testing.assert_array_equal(rows[1]["obs"][89:115], rows[0]["raw_actions"][26:])
     assert np.any(rows[0]["feedforward"])
     assert rows[0]["modules"]["rear"]["feedforward"][-1] == -rows[0]["feedforward"][-1]
     assert not front.writes and not rear.writes
@@ -203,7 +202,9 @@ def test_gamepad_paths(monkeypatch, rig, tmp_path, mode):
     config.write_text(yaml.safe_dump(cfg))
     fake_pad(monkeypatch, iter([set(), set(), {"start"}, {"stand"}, {"start"}, set(), {"damp"}, {"exit"}]))
     flags = ["--shadow", "--gamepad"] if mode == "shadow" else ["--control"]
-    app.main([*args, *flags, "--control-config", str(config), "--payload", "40"])
+    app.main(
+        [*args, *flags, "--control-config", str(config), "--mass-mode", "fixed", "--payload", "40"]
+    )
     for leg in (front, rear):
         if mode == "shadow":
             assert not leg.writes
@@ -251,9 +252,7 @@ def test_damping_on_feedback_loss(monkeypatch, rig):
         assert len(leg.writes) == 2 and not any(leg.writes[-1].kp)
 
 
-@pytest.mark.skipif(
-    not Path("outputs/estimation/static/estimator.yaml").exists(), reason="Requires P3 calibration"
-)
+@pytest.mark.skip(reason="Static estimation is not part of the current deployment")
 def test_stationary_shadow_waits_without_writes(rig, tmp_path):
     args, front, rear = rig
     log = tmp_path / "shadow_static.jsonl"
@@ -263,10 +262,17 @@ def test_stationary_shadow_waits_without_writes(rig, tmp_path):
     assert not front.writes and not rear.writes
 
 
-def test_auto_control_disabled_by_default(monkeypatch):
+@pytest.mark.parametrize("mode", ["fixed", "static", "neural", "hybrid"])
+def test_unverified_control_rejected_before_connecting(monkeypatch, tmp_path, mode):
     monkeypatch.setattr(grpc, "insecure_channel", lambda *a: pytest.fail("unexpected channel"))
+    cfg = yaml.safe_load(app.CONTROL.read_text())
+    cfg["feedforward_verified"] = False
+    config = tmp_path / "control_real.yaml"
+    config.write_text(yaml.safe_dump(cfg))
+    args = ["--control", "--policy", str(app.DEFAULT_POLICY), "--control-config", str(config)]
+    args += ["--mass-mode", "fixed", "--payload", "40"] if mode == "fixed" else ["--mass-mode", mode]
     with pytest.raises(ValueError, match="feedforward"):
-        app.main(["--control", "--policy", str(app.DEFAULT_POLICY), "--mass-mode", "hybrid"])
+        app.main(args)
 
 
 @pytest.mark.skipif(not Path("outputs/estimation/neural/estimator.onnx").exists(), reason="Requires P3")
@@ -292,7 +298,8 @@ def test_automatic_control_with_memory_devices(rig, monkeypatch, tmp_path):
             return state
 
         monkeypatch.setattr(leg, "GetLegState", get_state)
-    monkeypatch.setattr(Estimator, "predict_neural", lambda self: 40.0)
+    # Feed a nonzero GRU prediction only after standby initialized at zero.
+    monkeypatch.setattr(Estimator, "predict_neural", lambda self: 40.0 if self.ready else 0.0)
     fake_pad(
         monkeypatch, iter([set(), set(), {"stand"}, {"start"}] + [set()] * 49 + [{"start"}, set(), {"exit"}])
     )

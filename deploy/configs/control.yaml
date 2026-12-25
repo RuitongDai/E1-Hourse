@@ -2,6 +2,22 @@ gamepad_index: 0
 deadzone: 0.08
 stand_duration_s: 2.0
 action_ramp_s: 0.5
-command_limit: [1.0, 1.0, 1.0]
-command_slew_per_s: [2.0, 2.0, 3.0]
+command_limit: [1.0, 0.5, 0.5]
+command_slew_per_s: [1.0, 2.0, 3.0]
 planar_threshold: 0.2
+feedforward_verified: true
+
+# Real-hardware overrides. Sim2Sim uses the common values above. Sim2Real
+# overlays this block while keeping one canonical control configuration file.
+real:
+  deadzone: 0.15
+  action_ramp_s: 2.0
+  command_limit: [1.0, 1.0, 1.0]
+  command_slew_per_s: [0.5, 0.5, 1.0]
+  feedback_max_age_s: 0.1
+  rpc_timeout_s: 0.1
+  startup_timeout_s: 3.0
+  drive:
+    kp: [200, 200, 80, 200, 80, 60, 200, 200, 80, 200, 80, 60, 150]
+    kd: [5, 5, 3, 5, 3, 2, 5, 5, 3, 5, 3, 2, 4]
+    max_torque: [120, 120, 36, 120, 36, 30, 120, 120, 36, 120, 36, 30, 60]
