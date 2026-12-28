@@ -22,8 +22,7 @@ from deploy.common.gamepad import Gamepad, monitor
 RUNS = ROOT / "logs/rsl_rl/e1_quadruped_flat"
 MJCF = ROOT / "source/e1_hourse/assets/E1_Quadruped/mjcf"
 TERMS = ("base_ang_vel", "projected_gravity", "velocity_commands", "joint_pos", "joint_vel", "actions", "gait_clock")
-SLEW = np.array([1.0, 2.0, 3.0])  # vx, vy, yaw command change per second
-STAND_SECONDS, RAMP_SECONDS = 2.0, 0.5
+STAND_SECONDS, RAMP_SECONDS = 1.0, 0.5
 
 
 class RunLoader(yaml.SafeLoader):
@@ -134,7 +133,7 @@ class Walk:
         request = axes * np.where(axes < 0, -self.ranges[:, 0], self.ranges[:, 1])
         if np.linalg.norm(request[:2]) <= 0.2:
             request[:2] = 0
-        self.command += np.clip(request - self.command, -SLEW * self.dt, SLEW * self.dt)
+        self.command[:] = request
         obs = self.observe(gyro, gravity, q, dq)
         action = self.session.run(None, {self.input_name: obs[None]})[0][0]
         if not np.isfinite(action).all():

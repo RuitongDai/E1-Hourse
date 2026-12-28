@@ -208,6 +208,8 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.curriculum.command_levels_ang_vel = None
 
         # ------------------------------Commands------------------------------
+        self.commands.base_velocity.resampling_time_range = (3.0, 6.0)
+        self.commands.base_velocity.rel_standing_envs = 0.15
         self.commands.base_velocity.rel_heading_envs = 0.5
         self.commands.base_velocity.ranges.lin_vel_x = (-0.6, 1.0)
         self.commands.base_velocity.ranges.lin_vel_y = (-0.5, 0.5)
