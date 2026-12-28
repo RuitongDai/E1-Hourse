@@ -1,5 +1,6 @@
 """P2 contract tests. Set E1_NEWTON_TEST=1 for a CPU MJWarp integration test."""
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -19,6 +20,16 @@ TASK = "RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload"
 
 def config(*overrides):
     return resolve_task_config(TASK, "rsl_rl_cfg_entry_point", overrides=["physics=newton_mjwarp", *overrides])
+
+
+@pytest.mark.parametrize("task", [TASK, TASK + "-Position"])
+def test_shared_nominal_policy(task):
+    from e1_hourse.assets.e1_quadruped_payload import NOMINAL_POLICY_PATH
+
+    cfg, _ = resolve_task_config(task, "rsl_rl_cfg_entry_point", overrides=["physics=newton_mjwarp"])
+    action = cfg.actions.joint_pos
+    assert Path(action.nominal_policy_path) == NOMINAL_POLICY_PATH
+    assert action.nominal_policy_sha256 == hashlib.sha256(NOMINAL_POLICY_PATH.read_bytes()).hexdigest()
 
 
 def test_payload_config():
@@ -81,29 +92,40 @@ def test_payload_exploration():
 
 
 def test_frozen_export():
-    import onnx
-    from onnx.reference import ReferenceEvaluator
-
     cfg, _ = config()
     action = cfg.actions.joint_pos
     policy = mdp.FrozenNominalPolicy(action.nominal_policy_path, 8, "cpu")
     assert policy.sha256 == action.nominal_policy_sha256
     assert not policy.actor.training and all(not p.requires_grad for p in policy.actor.parameters())
-    model = onnx.load(Path(action.nominal_policy_path).with_suffix(".onnx"))
-    graph = model.graph
-    assert len(graph.initializer) == 8
-    for param in graph.initializer:
-        assert torch.equal(policy.actor.state_dict()[param.name], torch.tensor(onnx.numpy_helper.to_array(param)))
     obs = torch.randn(8, 89, generator=torch.Generator().manual_seed(7), requires_grad=True)
     policy.compute(obs)
-    reference = ReferenceEvaluator(model).run(None, {graph.input[0].name: obs[:1].detach().numpy()})[0]
-    torch.testing.assert_close(policy.current[:1], torch.from_numpy(reference), rtol=1e-4, atol=2e-5)
     assert not policy.current.requires_grad and policy.current.shape == (8, 26)
     assert not policy.previous.any()
     policy.advance()
     policy.reset(torch.tensor([1, 5]))
     assert not policy.previous[[1, 5]].any()
     torch.testing.assert_close(policy.previous[0], policy.actor(obs[:1])[0], rtol=1e-4, atol=2e-5)
+
+
+def test_frozen_onnx_matches_when_available():
+    import onnx
+    from onnx.reference import ReferenceEvaluator
+
+    from e1_hourse.assets.e1_quadruped_payload import NOMINAL_POLICY_PATH
+
+    path = NOMINAL_POLICY_PATH.with_suffix(".onnx")
+    if not path.is_file():
+        pytest.skip("P2 only requires the TorchScript export")
+    policy = mdp.FrozenNominalPolicy(NOMINAL_POLICY_PATH, 1, "cpu")
+    model = onnx.load(path)
+    graph = model.graph
+    assert len(graph.initializer) == 8
+    for param in graph.initializer:
+        assert torch.equal(policy.actor.state_dict()[param.name], torch.tensor(onnx.numpy_helper.to_array(param)))
+    obs = torch.randn(1, 89, generator=torch.Generator().manual_seed(7))
+    policy.compute(obs)
+    reference = ReferenceEvaluator(model).run(None, {graph.input[0].name: obs.numpy()})[0]
+    torch.testing.assert_close(policy.current, torch.from_numpy(reference), rtol=1e-4, atol=2e-5)
 
 
 def test_curriculum_windows():

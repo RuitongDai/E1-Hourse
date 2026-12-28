@@ -7,9 +7,6 @@ import numpy as np
 import torch
 from torch import nn
 
-NOMINAL = (Path(__file__).resolve().parents[2] /
-           "source/e1_hourse/assets/E1_Quadruped/policies/walk/policy_9999.pt")
-
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()

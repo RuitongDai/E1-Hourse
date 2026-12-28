@@ -77,7 +77,7 @@ uv run --locked --extra importers python scripts/evaluation/plot_results.py \
 
 ### 2.1 导出与验证
 
-在项目根目录运行。保留训练目录中的 `params/env.yaml` 和 `params/agent.yaml`，工具从中读取训练时的关节顺序、控制参数、观测处理和网络结构。默认 P1 是项目内的 `policies/walk/policy_9999.pt`，可通过 `--nominal` 指向同一模型的副本，SHA-256 必须与训练记录一致。
+在项目根目录运行。保留训练目录中的 `params/env.yaml` 和 `params/agent.yaml`，工具从中读取训练时的关节顺序、控制参数、观测处理和网络结构。合并导出默认读取该次训练记录的 `nominal_policy_path`，可通过 `--nominal` 指向同一模型的副本，SHA-256 必须与训练记录一致。
 
 ```bash
 .venv/bin/python scripts/export/export_combined.py \

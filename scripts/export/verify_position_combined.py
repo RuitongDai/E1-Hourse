@@ -39,12 +39,14 @@ def verify_package(directory, checkpoint=None, nominal=None, frames=1000):
         raise ValueError("Expected residual_type: position")
     source, policy = cfg["source"], cfg["policy"]
     checkpoint = checkpoint or Path(source["checkpoint"])
-    nominal = nominal or Path(source["nominal"])
+    if nominal is None and Path(source["nominal"]).is_file():
+        nominal = Path(source["nominal"])
     graph = directory / policy["onnx"]
     jit = directory / policy["torchscript"]
     if sha256(graph) != policy["onnx_sha256"] or sha256(jit) != policy["torchscript_sha256"]:
         raise ValueError("Exported file hash mismatch")
     expected = training_config(checkpoint, nominal, residual_type="position")
+    nominal = Path(expected["source"]["nominal"])
     for section, value in expected.items():
         if section == "source":
             continue

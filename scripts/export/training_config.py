@@ -2,6 +2,7 @@
 
 import math
 import re
+from pathlib import Path
 
 import yaml
 
@@ -30,7 +31,33 @@ def expand(mapping, names):
     return values
 
 
-def training_config(checkpoint, nominal, residual_type=None):
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def resolve_nominal(action, nominal=None):
+    """Recover the P1 used for this P2 run, including runs copied from a training container."""
+    if nominal is not None:
+        path = Path(nominal)
+    else:
+        saved = action.get("nominal_policy_path")
+        if not saved:
+            raise ValueError("No P1 path in params/env.yaml. Specify the original TorchScript file with --nominal.")
+        path = ROOT / saved
+        if not path.is_file():
+            # The original checkout may have been mounted at /workspace/E1-Hourse.
+            for parent in path.parents:
+                if parent.name in ("source", "logs"):
+                    path = ROOT / path.relative_to(parent.parent)
+                    break
+    if not path.is_file():
+        raise FileNotFoundError(f"P1 not found at {path}. Use --nominal to specify the original TorchScript file.")
+    if sha256(path) != action["nominal_policy_sha256"]:
+        raise ValueError(f"P1 SHA-256 differs from the frozen actor used for this run: {path}. "
+                         "Use --nominal with the original TorchScript file.")
+    return path.resolve()
+
+
+def training_config(checkpoint, nominal=None, residual_type=None):
     params = checkpoint.parent / "params"
     agent = yaml.load((params / "agent.yaml").read_text(), Loader=RunLoader)
     env = yaml.load((params / "env.yaml").read_text(), Loader=RunLoader)
@@ -51,8 +78,7 @@ def training_config(checkpoint, nominal, residual_type=None):
     names = action["joint_names"]
     if not (len(set(names)) == len(names) == 26 and action["preserve_order"] and action["use_default_offset"]):
         raise ValueError("Expected 26 ordered joints and default position offsets")
-    if sha256(nominal) != action["nominal_policy_sha256"]:
-        raise ValueError("P1 SHA-256 differs from the frozen actor used for this run")
+    nominal = resolve_nominal(action, nominal)
     group = env["observations"]["policy"]["payload"]["params"]["nominal"]
     expected = ["base_ang_vel", "projected_gravity", "velocity_commands", "joint_pos", "joint_vel", "actions", "gait_clock"]
     if [k for k, v in group.items() if isinstance(v, dict) and "func" in v] != expected:

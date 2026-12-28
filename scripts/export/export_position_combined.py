@@ -11,18 +11,17 @@ import torch
 import yaml
 
 if __package__:
-    from .combined_policy import NOMINAL, load_models, sha256
+    from .combined_policy import load_models, sha256
     from .export_combined import write_onnx
     from .training_config import training_config
 else:
-    from combined_policy import NOMINAL, load_models, sha256
+    from combined_policy import load_models, sha256
     from export_combined import write_onnx
     from training_config import training_config
 
 
-def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=False, runtime_python=None):
+def export(checkpoint, nominal=None, output=None, verify=False, benchmark=False, runtime_python=None):
     checkpoint = checkpoint.resolve()
-    nominal = nominal.resolve()
     if not checkpoint.stem.startswith("model_") or not checkpoint.stem[6:].isdigit():
         raise ValueError("Pass a position-residual checkpoint named model_N.pt, not an exported actor")
     dest = output or Path("outputs/policies_position") / checkpoint.parent.name / checkpoint.stem
@@ -31,6 +30,7 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
 
     cfg = training_config(checkpoint, nominal, residual_type="position")
     cfg["residual_type"] = "position"
+    nominal = Path(cfg["source"]["nominal"])
     model, _ = load_models(checkpoint, nominal, cfg)
     stem = "combined_position_policy_" + checkpoint.stem[6:]
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -83,7 +83,7 @@ def export(checkpoint, nominal=NOMINAL, output=None, verify=False, benchmark=Fal
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True, help="Position-residual model_N.pt")
-    parser.add_argument("--nominal", type=Path, default=NOMINAL)
+    parser.add_argument("--nominal", type=Path, help="Original P1 TorchScript (default: P2 params/env.yaml)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--benchmark", action="store_true")

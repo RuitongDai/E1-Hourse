@@ -19,7 +19,7 @@ Flat 的 Actor 输入为 89 维，Critic 额外读取 3 维机身线速度。Act
 
 当前冻结的 P1 来自 `logs/rsl_rl/e1_quadruped_flat/2026-12-23_10-26-33/exported/policy_9999.pt`。同批的 TorchScript、ONNX 和外部权重已复制到 [policies/walk](../source/e1_hourse/assets/E1_Quadruped/policies/walk/)，训练无需原日志。旧文件保留在 `policies/nominal/`。
 
-首次运行省略 `--checkpoint`。若以后更换 P1，请同步替换 Walk 目录的三份导出文件，按 `sha256sum` 结果更新 [nominal_policy_sha256](../source/e1_hourse/tasks/locomotion/mdp/payload_actions.py)，核对关节顺序、观测、时钟参数与动作缩放，并重新训练 P2 和采集 P3 数据。
+首次运行省略 `--checkpoint`。更换兼容的 P1 时，将新的 TorchScript 文件放在独立目录，只改 [NOMINAL_POLICY_PATH](../source/e1_hourse/assets/e1_quadruped_payload.py)。两种 P2 任务会自动记录路径和 SHA256。核对关节顺序、观测、时钟参数与动作缩放后，重新训练 P2 并采集 P3 数据。保留原文件便于复现旧实验。
 
 ## P2 负载残差策略
 

@@ -24,6 +24,7 @@ P1 和 P2 合并后使用 116 → 52 的接口。前 26 维是 P1 原始动作�
 
 ```text
 source/e1_hourse/                 Isaac Lab 任务、资产和冻结 P1
+scripts/p1_sim2sim.py             P1 独立手柄仿真
 scripts/evaluation/               P2 固定负载评估
 scripts/export/                   P1 + P2 合并导出和验证
 scripts/estimation/               P3 数据采集、GRU 训练和导出
@@ -128,9 +129,30 @@ uv run --locked --extra importers isaaclab play \
   --viz newton_gl physics=newton_mjwarp
 ```
 
+### 3.4 P1 独立 Sim2Sim
+
+只运行 89 → 26 的 Flat Walk ONNX，复用 `deploy/common/gamepad.py`。脚本独立加载训练时的关节顺序、动作缩放、观测、步态时钟和 PD 参数，无需合并策略、GRU 或机器人连接。
+
+```bash
+.venv-deploy/bin/python scripts/p1_sim2sim.py
+```
+
+默认在 `logs/rsl_rl/e1_quadruped_flat/` 下按训练目录名从新到旧查找，优先选同一次训练中编号最大的兼容 ONNX。运行 3.3 的 Play 可生成 `exported/policy_N.onnx`。要固定为当前 P2 使用的 P1，执行
+
+```bash
+.venv-deploy/bin/python scripts/p1_sim2sim.py \
+  --policy logs/rsl_rl/e1_quadruped_flat/2026-12-23_10-26-33/exported/policy_9999.onnx
+```
+
+- 默认打开 MuJoCo 窗口，空载、手柄控制、持续运行，不保存数据。X 站立，等到 `STANDBY` 按 A。左摇杆控制前后和侧移，右摇杆左右控制转向。Y 阻尼，Back 重置仿真，B 退出。
+- 可选 `--payload 20` 只给仿真模型加 20 kg 配重。P1 不接收质量，也没有残差补偿。
+- ONNX 移动后要保留同目录的 `.onnx.data` 权重，用 `--env` 指向原实验的 `params/env.yaml`。可用 `--validate-policy-only` 离线检查模型和关节映射，用 `--test-gamepad` 单独测试手柄。
+
 ## 4. P2 负载残差训练
 
 两种 P2 任务都冻结 P1，只训练负载残差 Actor 和对应 Critic。负载课程从低质量开始，逐步扩展到 80 kg。
+
+**更换基础策略只改一处。** 在 [e1_quadruped_payload.py](source/e1_hourse/assets/e1_quadruped_payload.py) 中把 `NOMINAL_POLICY_PATH` 指向新 P1 导出的 TorchScript 文件，例如 `_ROOT / "policies/walk_v2/policy_9999.pt"`。保留旧文件，另开一次 P2 训练。位置和力矩任务都会自动计算 SHA256，并把路径和校验值写入 `params/env.yaml`。Play 和续训使用当前配置，运行旧检查点前请确认 P1 与原实验一致。
 
 ### 4.1 力矩残差训练
 
@@ -173,7 +195,7 @@ uv run --locked --extra importers isaaclab play \
 
 ### 4.3 位置残差训练
 
-位置残差 Actor 输出 26 维关节位置偏移。位置偏移按 `payload_mass / 80` 门控，最大尺度为 `0.10 rad`。空载时位置残差为零，最终由显式 PD 控制器执行。
+位置残差 Actor 输出 26 维动作，按 `payload_mass / 80` 门控，当前 [任务配置](source/e1_hourse/tasks/locomotion/position_residual_flat_env_cfg.py) 中的残差尺度为 `0.15 rad`。空载时残差为零。
 
 ```bash
 uv run --locked --extra importers isaaclab train \
@@ -192,13 +214,15 @@ logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/
 
 ### 4.4 位置残差播放
 
+播放时保持与该次训练的 `params/env.yaml` 中相同的尺度。下方旧模型使用 `0.10 rad`，播放按当前默认值训练的新模型时请去掉最后的尺度覆盖参数。
+
 ```bash
 uv run --locked --extra importers isaaclab play \
   --rl_library rsl_rl \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload-Position \
   --checkpoint logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/model_5500.pt \
   --num_envs 4 \
-  --viz newton_gl physics=newton_mjwarp
+  --viz newton_gl physics=newton_mjwarp env.actions.joint_pos.residual_position_scale=0.10
 ```
 
 ### 4.5 固定负载评估
@@ -220,6 +244,8 @@ uv run --locked --extra importers python scripts/evaluation/evaluate_payload.py 
 固定刚性配重评估用于比较策略表现，不能直接证明实机额定承载能力或载人安全性。
 
 ## 5. P1 + P2 合并导出
+
+两个导出脚本默认使用该次 P2 的 `params/env.yaml` 记录的 P1。若原文件已移动，可加 `--nominal` 指定原始 `.pt` 的副本。SHA256 与训练记录不一致时会停止导出。
 
 ### 5.1 力矩残差导出
 

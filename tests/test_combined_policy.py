@@ -1,6 +1,7 @@
 """Offline combined policy checks, with no training logs or simulator required."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import onnx
@@ -8,9 +9,9 @@ import pytest
 import torch
 import yaml
 
-from scripts.export.combined_policy import NOMINAL, CombinedPolicy, postprocess
+from scripts.export.combined_policy import CombinedPolicy, postprocess, sha256
 from scripts.export.export_combined import export
-from scripts.export.training_config import expand, training_config
+from scripts.export.training_config import expand, resolve_nominal, training_config
 from scripts.export.verify_combined import verify_package
 
 
@@ -56,8 +57,33 @@ def test_input_layout():
     torch.testing.assert_close(output[:, 26:], obs[:, 89:115] - 5)
 
 
+def test_frozen_policy_resolution(tmp_path, monkeypatch):
+    from scripts.export import training_config as config
+
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    original = tmp_path / "source/e1_hourse/assets/E1_Quadruped/policies/walk_v2/policy_500.pt"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"saved P1")
+    copy = tmp_path / "copy.pt"
+    copy.write_bytes(original.read_bytes())
+    action = {"nominal_policy_path": str(original), "nominal_policy_sha256": sha256(original)}
+    assert resolve_nominal(action) == original
+    action["nominal_policy_path"] = str(Path("/workspace/E1-Hourse") / original.relative_to(tmp_path))
+    assert resolve_nominal(action) == original
+    original.write_bytes(b"different P1")
+    with pytest.raises(ValueError, match="SHA-256"):
+        resolve_nominal(action)
+    assert resolve_nominal(action, copy) == copy
+    original.unlink()
+    with pytest.raises(FileNotFoundError, match="--nominal"):
+        resolve_nominal(action)
+    with pytest.raises(FileNotFoundError, match="--nominal"):
+        resolve_nominal(action, original)
+
+
 def test_metadata_and_mass_gate(checkpoint):
-    cfg = training_config(checkpoint, NOMINAL)
+    cfg = training_config(checkpoint)
+    assert sha256(Path(cfg["source"]["nominal"])) == cfg["source"]["nominal_sha256"]
     assert cfg["joint_names"][4] == "front_right_ankle_pitch_joint"
     assert cfg["torque_limits"][4] == 36
     assert cfg["control"]["policy_dt"] == 0.02 and cfg["control"]["physics_dt"] == 0.005
