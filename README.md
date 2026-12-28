@@ -40,56 +40,93 @@ outputs/estimation/               GRU 数据、模型和部署配置
 
 ## 2. 环境配置
 
-项目需要和 IsaacLab 放在同级目录。
+以下命令适用于 Linux / Bash。完整训练与导出流程需要两个环境。已有导出包、只做部署时，可以跳过 Isaac Lab 和第 2.3 节。
+
+| 环境 | Python | 用途 |
+| --- | --- | --- |
+| `.venv` | 3.12 | P1 / P2 训练、Play、评估、P3 数据采集与 GRU 训练、模型导出 |
+| `.venv-deploy` | 3.13 | ONNX Runtime 导出校验、P1 独立仿真、Sim2Sim、Sim2Real |
+
+### 2.1 准备 Git 和 uv
+
+已安装 Git 和 uv 的机器可以跳过安装。Ubuntu 上可执行以下命令。
+
+```bash
+sudo apt update
+sudo apt install -y git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+git --version
+uv --version
+```
+
+### 2.2 克隆 Isaac Lab 和 E1-Hourse
+
+训练使用 **Isaac Lab v3.0.0**。在任意工作目录下依次克隆两个仓库，保持 `IsaacLab` 和 `E1-Hourse` 同级，以便 [pyproject.toml](pyproject.toml) 通过 `../IsaacLab` 引用源码。已有仓库时跳过对应的 `git clone`。
+
+```bash
+git clone --branch v3.0.0 --depth 1 https://github.com/isaac-sim/IsaacLab.git
+git clone https://github.com/RuitongDai/E1-Hourse.git
+cd E1-Hourse
+```
 
 ```text
-/home/dai/dog/IsaacLab/
-/home/dai/dog/E1-Hourse/
+./
+├── IsaacLab/
+│   ├── pyproject.toml
+│   └── source/isaaclab_newton/
+└── E1-Hourse/
+    ├── pyproject.toml
+    ├── uv.lock
+    ├── source/
+    └── deploy/
 ```
 
-训练环境使用 Python 3.12，部署环境使用 Python 3.13。两个环境分开使用。训练时激活 `.venv`，Sim2Sim 和 Sim2Real 时激活 `.venv-deploy`。
+**后续所有命令都在 `E1-Hourse` 项目根目录执行。**
 
-### 2.1 训练环境
+### 2.3 训练环境 · Python 3.12
+
+P1 / P2 默认使用 NVIDIA GPU 和 Newton MJWarp，项目锁定的 PyTorch 使用 CUDA 13.0 构建。先用 `nvidia-smi` 确认系统能识别显卡。下面的 `uv sync` 会创建 `.venv`，按 [uv.lock](uv.lock) 安装训练依赖并关联同级 Isaac Lab 源码，无需在 IsaacLab 目录另外创建环境。
 
 ```bash
-cd /home/dai/dog/E1-Hourse
+git -C ../IsaacLab describe --tags --exact-match
+nvidia-smi
+uv python install 3.12
+uv sync --python 3.12 --locked --extra importers
 ```
 
+检查任务注册和 GPU 可用性。第一条命令应列出 E1 的 Flat、Rough 和两个 Payload 任务，第二条应显示 `CUDA available: True`。
+
 ```bash
-uv sync --locked --extra importers
+.venv/bin/python -c 'import isaaclab, isaaclab_newton, rsl_rl, e1_hourse.tasks.locomotion, gymnasium as gym; print(*[k for k in gym.registry if "E1-Quadruped" in k], sep="\n")'
+.venv/bin/python -c 'import torch; print("PyTorch", torch.__version__, "CUDA", torch.version.cuda, "CUDA available:", torch.cuda.is_available())'
 ```
 
-训练任务命令使用 `uv run --locked --extra importers isaaclab ...`。P3 脚本使用训练环境的 Python，建议先执行：
+第 3、4 节的 `uv run --locked --extra importers isaaclab ...` 自动使用 `.venv`。第 6 节直接使用 `python` 的 P3 命令需要先执行 `source .venv/bin/activate`。采集数据时请保留合并导出包中的 TorchScript 文件，训练环境缺少 ONNX Runtime 时会自动使用它。
+
+> **P1 导出文件名**　原版 v3.0.0 的 RSL-RL Play 默认导出 `exported/policy.pt` 和 `exported/policy.onnx`。本文带迭代号的 `policy_9999.*` 来自本地命名修改。使用原版时，第 3.4 节请用 `--policy` 显式指定实际的 `policy.onnx`，并保留同目录的外部权重文件。再次 Play 同一实验前，先备份需要保留的导出文件。
+
+### 2.4 部署环境 · Python 3.13
+
+首次创建部署环境时运行以下命令。已有 `.venv-deploy` 时可跳过创建步骤，直接安装依赖。[requirements-real.txt](deploy/requirements-real.txt) 同时安装 MuJoCo、ONNX Runtime、手柄依赖和仓库内的 [DroidUp SDK](deploy/sdk)，无需另行克隆 SDK。
 
 ```bash
-source .venv/bin/activate
-```
-
-检查环境：
-
-```bash
-which python
-```
-
-应该指向 `/home/dai/dog/E1-Hourse/.venv/bin/python`。
-
-### 2.2 部署环境
-
-```bash
+uv python install 3.13
 uv venv --no-project --python 3.13 .venv-deploy
+uv --no-config pip install --python .venv-deploy/bin/python \
+  -r deploy/requirements-real.txt pytest
 ```
+
+全新克隆后可先做离线检查，无需训练日志、导出包、手柄或机器人。
 
 ```bash
-uv --no-config pip install --python .venv-deploy/bin/python -r deploy/requirements-real.txt pytest
+.venv-deploy/bin/python -c 'import droidup, mujoco, onnxruntime, pygame; print("MuJoCo", mujoco.__version__, "ONNX Runtime", onnxruntime.__version__)'
+.venv-deploy/bin/python -m pytest -q deploy/tests/test_walk.py
 ```
 
-检查部署环境：
+准备好测试所用的策略和估计器后，可运行完整测试 `.venv-deploy/bin/python -m pytest -q deploy/tests`。Git 不包含 `logs/` 和 `outputs/`，后文示例中的实验目录需要换成本机实际路径。
 
-```bash
-.venv-deploy/bin/python -m pytest -q deploy/tests
-```
-
-不要在 `.venv-deploy` 中运行 IsaacLab 训练。`uv run` 默认使用项目 `.venv`，它会忽略已经激活的 `.venv-deploy`。部署命令直接使用 `.venv-deploy/bin/python`。
+部署命令直接使用 `.venv-deploy/bin/python`，无需切换环境。即使激活了 `.venv-deploy`，项目根目录的 `uv run` 默认仍会使用 `.venv`。
 
 ## 3. P1 基础运动策略
 
