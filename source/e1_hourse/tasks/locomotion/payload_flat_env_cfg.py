@@ -28,7 +28,7 @@ class E1QuadrupedPayloadFlatEnvCfg(E1QuadrupedFlatEnvCfg):
         self.actions.joint_pos = mdp.PayloadResidualActionCfg(
             asset_name="robot", joint_names=self.joint_names, preserve_order=True,
             scale=position.scale, clip=position.clip, use_default_offset=True,
-            residual_torque_scale=0.5, max_payload_mass=80.0,
+            residual_torque_scale=0.5, max_payload_mass=100.0,
         )
 
         # Preserve the exact P1 term order, noise and scaling. Only its last action source changes.
@@ -58,7 +58,7 @@ class E1QuadrupedPayloadFlatEnvCfg(E1QuadrupedFlatEnvCfg):
         self.curriculum.payload_levels = CurriculumTermCfg(
             func=mdp.PayloadCurriculum,
             params={
-                "target_max_payload": 80.0, "payload_increment": 10.0,
+                "target_max_payload": 100.0, "payload_increment": 10.0,
                 "tracking_threshold": 0.75, "success_threshold": 0.9,
                 "min_episodes": 64, "check_interval": 10000, "required_passes": 2,
             },
