@@ -23,7 +23,7 @@ class E1QuadrupedPayloadPositionFlatEnvCfg(E1QuadrupedPayloadFlatEnvCfg):
             clip=position.clip,
             use_default_offset=True,
             residual_position_scale=0.15,
-            max_payload_mass=80.0,
+            max_payload_mass=100.0,
         )
 
         # The position task does not use the torque-residual regularizers.
