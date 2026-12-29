@@ -10,7 +10,7 @@ from .e1_quadruped import E1_QUADRUPED_CFG
 
 _ROOT = ASSETS_DIR / "E1_Quadruped"
 # Both P2 tasks record this TorchScript path and digest in the run's params/env.yaml.
-NOMINAL_POLICY_PATH = _ROOT / "policies/walk/policy_9999.pt"
+NOMINAL_POLICY_PATH = _ROOT / "policies/new/policy_9999.pt"
 NOMINAL_POLICY_SHA256 = hashlib.sha256(NOMINAL_POLICY_PATH.read_bytes()).hexdigest()
 
 # Keep both the explicit model clip and the solver limit in joint units.
