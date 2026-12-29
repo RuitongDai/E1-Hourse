@@ -259,7 +259,7 @@ uv run --locked --extra importers isaaclab play \
   --task RobotLab-Isaac-Velocity-Flat-E1-Quadruped-Payload-Position \
   --checkpoint logs/rsl_rl/e1_quadruped_position_residual_flat/2026-12-25_03-15-14/model_5500.pt \
   --num_envs 4 \
-  --viz newton_gl physics=newton_mjwarp env.actions.joint_pos.residual_position_scale=0.10
+  --viz newton_gl physics=newton_mjwarp
 ```
 
 ### 4.5 固定负载评估

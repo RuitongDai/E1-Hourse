@@ -82,7 +82,7 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # ------------------------------Rewards------------------------------
         # General
-        self.rewards.is_terminated.weight = 0
+        self.rewards.is_terminated.weight = -50
 
         # Root penalties
         self.rewards.lin_vel_z_l2.weight = -2.0
@@ -102,8 +102,9 @@ class E1QuadrupedRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.joint_pos_limits.weight = -5.0
         self.rewards.joint_vel_limits.weight = 0
         self.rewards.joint_power.weight = -1e-5
-        self.rewards.stand_still.weight = -2.0
+        self.rewards.stand_still.weight = -0.5
         self.rewards.joint_pos_penalty.weight = -0.15
+        self.rewards.joint_pos_penalty.params["stand_still_scale"] = 1.5
         self.rewards.joint_mirror.weight = 0.0
         self.rewards.joint_mirror.params["mirror_joints"] = [
             ["FR_(hip|thigh|calf).*", "RL_(hip|thigh|calf).*"],
